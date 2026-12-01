@@ -37,4 +37,4 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: malinfossum/ward/.github/workflows/dependabot-automerge.yml@eaedba90805c98faf69477e2196db540ad52d47a # v1.9.1
+    uses: malinfossum/ward/.github/workflows/dependabot-automerge.yml@7c2d116c42a5304152929218e45d0d9fd1d8faf7 # v1.11.0
