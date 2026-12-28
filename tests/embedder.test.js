@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { createEmbedder } from "../src/embedder.js"
@@ -21,13 +21,18 @@ async function makeDataDir(t, { cached }) {
 
 // Stands in for @huggingface/transformers and records how it was called.
 // Each entry in failures makes one call throw, in order.
-function fakeLibrary({ failures = [] } = {}) {
+// An allowed download writes the tokenizer file, like the real library does.
+function fakeLibrary({ failures = [], hasTokenizer = true } = {}) {
 	const calls = []
 	const env = { allowRemoteModels: true }
 	async function pipeline(task, name) {
 		calls.push({ task, name, remote: env.allowRemoteModels })
 		const failure = failures[calls.length - 1]
 		if (failure) throw new Error(failure)
+		if (env.allowRemoteModels && hasTokenizer) {
+			await mkdir(path.join(env.cacheDir, name), { recursive: true })
+			await writeFile(path.join(env.cacheDir, name, "tokenizer_config.json"), "{}")
+		}
 		return async () => ({ tolist: () => [[1, 0]] })
 	}
 	return { calls, env, loadLibrary: async () => ({ env, pipeline }) }
@@ -62,7 +67,7 @@ test("createEmbedder never downloads when offlineOnly is set", async (t) => {
 	const { calls, loadLibrary } = fakeLibrary()
 	await assert.rejects(
 		createEmbedder({ model, modelRevision, dataDir }, { offlineOnly: true, loadLibrary }),
-		/no model files in/
+		/tokenizer_config.json not found in/
 	)
 	assert.deepEqual(calls, [])
 })
@@ -84,7 +89,8 @@ test("createEmbedder names the cause and the folder when the retry fails too", a
 		createEmbedder({ model, modelRevision, dataDir }, { loadLibrary }),
 		(error) =>
 			error.message.includes("bad file") &&
-			error.message.includes(path.join(dataDir, "models", modelRevision, model))
+			error.message.includes(path.join("models", modelRevision, model)) &&
+			!error.message.includes(homedir())
 	)
 })
 
@@ -116,7 +122,36 @@ test("createEmbedder never goes online for a broken local folder", async (t) => 
 	const { calls, loadLibrary } = fakeLibrary()
 	await assert.rejects(
 		createEmbedder({ model: path.join(dataDir, "gone"), modelRevision, dataDir }, { loadLibrary }),
-		/no model files in/
+		/tokenizer_config.json not found in/
 	)
 	assert.deepEqual(calls, [])
+})
+
+test("createEmbedder resolves a relative model folder from the working directory", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: false })
+	const localModel = path.join(dataDir, "my-model")
+	await mkdir(localModel)
+	await writeFile(path.join(localModel, "tokenizer_config.json"), "{}")
+	const startDir = process.cwd()
+	const { calls, loadLibrary } = fakeLibrary()
+	process.chdir(dataDir)
+	try {
+		await createEmbedder(
+			{ model: "./my-model", modelRevision, dataDir },
+			{ offlineOnly: true, loadLibrary }
+		)
+		assert.equal(calls[0].name, path.resolve("my-model"))
+		assert.equal(calls[0].remote, false)
+	} finally {
+		process.chdir(startDir)
+	}
+})
+
+test("createEmbedder says so when a downloaded model has no tokenizer", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: false })
+	const { loadLibrary } = fakeLibrary({ hasTokenizer: false })
+	await assert.rejects(
+		createEmbedder({ model, modelRevision, dataDir }, { loadLibrary }),
+		/tokenizer_config.json not found/
+	)
 })
