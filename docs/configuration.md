@@ -42,8 +42,14 @@ In a git checkout, create `munin.config.local.json` next to the committed `munin
 
 | Option | Shipped value | What it does |
 |---|---|---|
-| `model` | `Xenova/all-MiniLM-L6-v2` | The embedding model on the Hugging Face hub. After a change, run `munin index` again |
+| `model` | `Xenova/all-MiniLM-L6-v2` | The embedding model: a name on the Hugging Face hub, or a folder of your own. After a change, run `munin index` again |
 | `modelRevision` | a pinned commit hash | Stops upstream changes from silently swapping the weights. `main` when left out |
+
+A model folder can be written any way a path can: absolute, relative, or starting with `~`.
+
+- **Relative folders** start from the folder your config file is in, not from where you run Munin.
+- **`vendor/model`** fits both a hub name and a folder. It means the folder if one exists, otherwise the hub name. Write `./vendor/model` to always mean the folder. Munin never downloads anything for it.
+- **A new model** goes in a new folder. If you replace the files in the same folder, Munin can't tell, and keeps the old index.
 
 ## Import and proactive recall options
 
