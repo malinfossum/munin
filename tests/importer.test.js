@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -72,8 +72,9 @@ test("a session with no usable turns returns null", () => {
 	assert.equal(transcriptToMarkdown(jsonl, { name: "s" }), null)
 })
 
-test("runImport reports a missing source as a friendly error", async () => {
+test("runImport reports a missing source as a friendly error", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
+	t.after(() => rm(tmp, { recursive: true, force: true }))
 	const config = {
 		importSources: [{ path: path.join(tmp, "does-not-exist") }],
 		importedDir: path.join(tmp, "imported"),
@@ -81,8 +82,9 @@ test("runImport reports a missing source as a friendly error", async () => {
 	await assert.rejects(runImport(config), /import source not found or unreadable/)
 })
 
-test("the same relative path in two sources produces two outputs", async () => {
+test("the same relative path in two sources produces two outputs", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
+	t.after(() => rm(tmp, { recursive: true, force: true }))
 	const sourceA = path.join(tmp, "a")
 	const sourceB = path.join(tmp, "b")
 	await mkdir(sourceA, { recursive: true })

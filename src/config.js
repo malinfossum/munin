@@ -1,10 +1,13 @@
-import { existsSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
+
+const SET_FOLDERS = "set XDG_CONFIG_HOME and XDG_DATA_HOME to full paths"
 
 // Where a user's own config and index live once Munin is installed as a
 // package. They must not sit inside the package directory: npm update
@@ -14,14 +17,26 @@ const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 // can lack one.
 export function userConfigDir(env = process.env, platform = process.platform, home) {
 	if (platform === "win32" && env.APPDATA) return path.join(env.APPDATA, "munin")
-	if (env.XDG_CONFIG_HOME) return path.join(env.XDG_CONFIG_HOME, "munin")
-	return path.join(home ?? homedir(), ".config", "munin")
+	if (isFullPath(env.XDG_CONFIG_HOME)) return path.join(env.XDG_CONFIG_HOME, "munin")
+	return path.join(home ?? requireHome(SET_FOLDERS), ".config", "munin")
 }
 
 export function userDataDir(env = process.env, platform = process.platform, home) {
 	if (platform === "win32" && env.LOCALAPPDATA) return path.join(env.LOCALAPPDATA, "munin")
-	if (env.XDG_DATA_HOME) return path.join(env.XDG_DATA_HOME, "munin")
-	return path.join(home ?? homedir(), ".local", "share", "munin")
+	if (isFullPath(env.XDG_DATA_HOME)) return path.join(env.XDG_DATA_HOME, "munin")
+	return path.join(home ?? requireHome(SET_FOLDERS), ".local", "share", "munin")
+}
+
+// The XDG spec says to ignore relative paths. They would also start from the
+// working directory, and let a project supply the config.
+function isFullPath(folder) {
+	return folder !== undefined && path.isAbsolute(folder)
+}
+
+function requireHome(advice) {
+	const home = orNull(homedir)
+	if (!home) throw new Error(`no home folder found: ${advice}`)
+	return home
 }
 
 // munin.config.json is the committed default. The override is
@@ -29,10 +44,10 @@ export function userDataDir(env = process.env, platform = process.platform, home
 // munin.config.json in the user config dir for an installed copy — and
 // the presence of the checkout file is what picks between them, so
 // working on Munin never reads or writes the installed copy's index.
-export async function loadConfig() {
-	const base = await readConfigFile(path.join(projectRoot, "munin.config.json"))
+export async function loadConfig(root = projectRoot) {
+	const base = await readConfigFile(path.join(root, "munin.config.json"))
 	if (!base) throw new Error("munin.config.json not found in the project root")
-	const checkoutLocal = path.join(projectRoot, "munin.config.local.json")
+	const checkoutLocal = path.join(root, "munin.config.local.json")
 	const isCheckout = existsSync(checkoutLocal)
 	const localPath = isCheckout ? checkoutLocal : path.join(userConfigDir(), "munin.config.json")
 	const local = await readConfigFile(localPath)
@@ -45,7 +60,7 @@ export async function loadConfig() {
 		throw new Error('config needs a "model" name')
 	}
 
-	config.model = resolveModel(config.model, local?.model ? path.dirname(localPath) : projectRoot)
+	config.model = resolveModel(config.model, local?.model ? path.dirname(localPath) : root)
 	config.sources = config.sources.map(normalizeSource)
 	config.topK = config.topK ?? 5
 	config.minScore = config.minScore ?? 0.3
@@ -53,7 +68,11 @@ export async function loadConfig() {
 	config.keywordWeight = config.keywordWeight ?? 0.3
 	config.recencyWeight = config.recencyWeight ?? 0.05
 	config.recencyHalfLifeDays = config.recencyHalfLifeDays ?? 90
-	config.modelRevision = config.modelRevision ?? "main"
+	// The shipped pin is a commit of the shipped model and exists nowhere else.
+	const revision = config.model === base.model ? config.modelRevision : local?.modelRevision
+	config.modelRevision = path.isAbsolute(config.model)
+		? fingerprintModel(config.model)
+		: (revision ?? "main")
 	config.importSources = (config.importSources ?? []).map(normalizeImportSource)
 	config.importedWeight = config.importedWeight ?? 0.25
 	config.contextMinScore = config.contextMinScore ?? 0.45
@@ -61,7 +80,7 @@ export async function loadConfig() {
 	config.importedMinScore = config.importedMinScore ?? 0.5
 	config.importedTopK = config.importedTopK ?? 2
 	config.contextIncludeImported = config.contextIncludeImported === true
-	config.dataDir = isCheckout ? path.join(projectRoot, "data") : userDataDir()
+	config.dataDir = isCheckout ? path.join(root, "data") : userDataDir()
 	config.importedDir = path.join(config.dataDir, "imported")
 	if (existsSync(config.importedDir)) {
 		config.sources.push({ path: config.importedDir, weight: config.importedWeight, imported: true })
@@ -85,7 +104,10 @@ async function readConfigFile(filePath) {
 
 function expandHome(sourcePath) {
 	if (sourcePath.startsWith("~")) {
-		return path.join(homedir(), sourcePath.slice(1))
+		return path.join(
+			requireHome(`write "${sourcePath}" as a full path in your config`),
+			sourcePath.slice(1)
+		)
 	}
 	return sourcePath
 }
@@ -111,26 +133,100 @@ function isHubName(name) {
 // it means the folder when there is one.
 export function resolveModel(model, configDir) {
 	// Windows' long-path prefix (\\?\) allows no forward slashes, and the
-	// library adds them, so the plain form of the same path is used instead.
-	const plain = model.replace(/^\\\\\?\\(UNC\\)?/i, (_, unc) => (unc ? "\\\\" : ""))
+	// library adds them, so an equal form that does allow them is used instead.
+	const plain = model
+		.replace(/^[\\/]{2}\?[\\/]UNC[\\/]/i, "\\\\")
+		.replace(/^[\\/]{2}\?[\\/](?=[a-z]:)/i, "")
+		.replace(/^[\\/]{2}\?[\\/]/, "\\\\.\\")
 	const folder = path.resolve(configDir, expandHome(plain))
 	if (!isHubName(model)) return folder
 	return statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? folder : model
 }
 
+// A folder has no pinned commit, so its files stand in for one: replacing them
+// makes the index ask for a rebuild. Every file in onnx/ counts, because weights
+// can be split into files of any name. Size and time instead of contents, because
+// proactive recall runs this on every prompt. Nothing here may throw: the
+// embedder reports a broken folder better.
+export function fingerprintModel(folder) {
+	const hash = createHash("sha256")
+	const modelFiles = [
+		[folder, /^(config|tokenizer|tokenizer_config)\.json$/],
+		[path.join(folder, "onnx"), /^[^.]/],
+	]
+	for (const [dir, counts] of modelFiles) {
+		for (const name of orNull(() => readdirSync(dir).sort()) ?? []) {
+			if (!counts.test(name)) continue
+			const info = orNull(() => statSync(path.join(dir, name)))
+			hash.update(JSON.stringify([name, info?.size, info?.mtimeMs]))
+		}
+		hash.update("\n")
+	}
+	return `local-${hash.digest("hex").slice(0, 12)}`
+}
+
+function orNull(read) {
+	try {
+		return read()
+	} catch {
+		return null
+	}
+}
+
 // Output may end up in a public issue, so the home folder, which holds the
 // username, is shown as "~" (spec: no absolute paths leak to users). Libraries
 // rewrite slashes and Windows ignores case, so both may differ from homedir().
-export function hideHome(text, home = homedir()) {
-	const folder = home.replace(/[\\/]+$/, "")
+// They also follow links, so the folder behind a linked home is hidden too.
+export function hideHome(text, home = orNull(homedir)) {
+	// A container user without an account entry has no home folder to hide.
+	if (!home) return text
+	const real = orNull(() => realpathSync.native(home)) ?? home
+	// Longest first: with "kari" before "kari-nordmann", the rest of the longer
+	// name would stay readable. Spare slashes must not count as length.
+	return [real, home]
+		.map((folder) => folder.replace(/[\\/]+$/, "").replace(/[\\/]+/g, "/"))
+		.sort((a, b) => b.length - a.length)
+		.reduce(hideFolder, text)
+}
+
+function hideFolder(text, folder) {
 	// A home that is a drive or filesystem root names nobody.
 	if (folder === "" || /^[a-z]:$/i.test(folder)) return text
-	const pattern = folder
-		.split(/[\\/]+/)
-		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-		.join("[\\\\/]+")
-	const nameChar = "[\\p{L}\\p{N}_-]"
-	return text.replace(new RegExp(`(?<!${nameChar})${pattern}(?!${nameChar})`, "giu"), "~")
+	const nameStart = folder.lastIndexOf("/") + 1
+	const parent = folder.slice(0, nameStart)
+	const name = folder.slice(nameStart)
+	// "kari-old" and "karianne" are other folders, but they can hold the username
+	// too, so the name is hidden and the path stays true. Directly under the root
+	// ("/app") the neighbors are ordinary folders and stay as they are.
+	const hideNeighbors = parent.slice(0, -1).includes("/")
+
+	const hide = (from, { toPattern, notBefore, nameGoesOn }) =>
+		from.replace(
+			new RegExp(
+				`(?<!${notBefore})(${toPattern(parent)})${toPattern(name)}(?=(${nameGoesOn})?)`,
+				"giu"
+			),
+			(match, parentText, isNeighbor) => {
+				if (!isNeighbor) return "~"
+				return hideNeighbors ? `${parentText}~` : match
+			}
+		)
+
+	const hidden = hide(text, {
+		toPattern: (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "[\\\\/]+"),
+		notBefore: "[\\p{L}\\p{N}_-]",
+		// Dots need more of the name after them, because "kari." can end a sentence.
+		nameGoesOn: "\\.*[\\p{L}\\p{N}_-]",
+	})
+	// "-app" would match inside ordinary file names.
+	if (parent.length <= 1) return hidden
+	// Claude Code names a project folder after its path, with a dash for every
+	// character that is not a letter or digit, and imported files keep that name.
+	return hide(hidden, {
+		toPattern: (part) => part.replace(/[^a-z0-9]/gi, "-"),
+		notBefore: "[\\p{L}\\p{N}]",
+		nameGoesOn: "[\\p{L}\\p{N}]",
+	})
 }
 
 // A source is "~/path" or { "path": "~/path", "weight": 0.8 } — curated

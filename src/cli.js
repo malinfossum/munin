@@ -6,7 +6,7 @@ import {
 	parseHookPrompt,
 	shouldSkipPrompt,
 } from "./context.js"
-import { createEmbedder } from "./embedder.js"
+import { createEmbedder, requireModelFolder } from "./embedder.js"
 import { runImport } from "./importer.js"
 import { buildIndex } from "./indexer.js"
 import { rankChunks } from "./search.js"
@@ -24,7 +24,7 @@ try {
 	else if (command === "context") await runContext()
 	else printUsage()
 } catch (error) {
-	console.error(`munin: ${error.message}`)
+	console.error(`munin: ${hideHome(error.message)}`)
 	process.exitCode = 1
 }
 
@@ -34,7 +34,7 @@ async function runIndex() {
 	const embed = await createEmbedder(config)
 	const stats = await buildIndex(config, embed)
 	for (const skippedPath of stats.skipped) {
-		console.warn(`warning: skipped link (not followed): ${skippedPath}`)
+		console.warn(`warning: skipped link (not followed): ${hideHome(skippedPath)}`)
 	}
 	console.log(
 		`Indexed ${stats.chunks} chunks from ${stats.files} files (${stats.embedded} embedded, ${stats.chunks - stats.embedded} reused).`
@@ -52,6 +52,7 @@ async function runSearch(args) {
 	const config = await loadConfig()
 	const index = await loadIndex(config.dataDir)
 	if (!index) throw new Error('no index yet — run "munin index" first')
+	requireModelFolder(config.model)
 	if (index.meta.model !== config.model || index.meta.modelRevision !== config.modelRevision) {
 		throw new Error(
 			'the index was built with a different model or revision — run "munin index" to rebuild'
@@ -64,7 +65,7 @@ async function runSearch(args) {
 	const results = rankChunks({ vector: queryVector, text: query }, index.chunks, {
 		...config,
 		today,
-	})
+	}).map(hideHomeInFile)
 
 	if (asJson) {
 		console.log(JSON.stringify(results.map(toResult), null, 2))
@@ -86,7 +87,7 @@ async function runImportCommand() {
 	const config = await loadConfig()
 	const stats = await runImport(config)
 	for (const failedPath of stats.failed) {
-		console.warn(`warning: failed to import: ${failedPath}`)
+		console.warn(`warning: failed to import: ${hideHome(failedPath)}`)
 	}
 	console.log(
 		`Imported ${stats.written} sessions (${stats.unchanged} unchanged, ${stats.skipped} empty, ${stats.failed.length} failed).`
@@ -129,7 +130,7 @@ async function runContext() {
 			today,
 		})
 		if (results.length === 0) return
-		process.stdout.write(buildContextBlock(results))
+		process.stdout.write(buildContextBlock(results.map(hideHomeInFile)))
 	} catch {
 		// any Munin error → no injection; the prompt proceeds untouched
 	}
@@ -155,6 +156,12 @@ async function runStatus() {
 	console.log(`Indexed:  ${indexedAt}`)
 	console.log(`Files:    ${files}`)
 	console.log(`Chunks:   ${chunks}`)
+}
+
+// Imported files are named after a project's path, so the name can hold the
+// home folder. The index keeps the real one.
+function hideHomeInFile(chunk) {
+	return { ...chunk, file: hideHome(chunk.file) }
 }
 
 function toResult({ file, heading, date, score, semantic, keyword, text }) {

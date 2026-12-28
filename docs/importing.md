@@ -16,6 +16,8 @@ munin index
 
 The text lands in `imported/` in your data folder (`data/imported/` in a checkout). Re-runs are incremental, and the import ledger is written only after a fully successful run.
 
+Imported files are named after the project's path, which can hold your username. Search results show that part of the name as `~`, also with `--json`. The file on disk keeps its full name.
+
 ## What is imported
 
 Only conversation text. Tool output, tool calls and Claude's thinking are dropped.

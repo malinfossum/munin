@@ -39,7 +39,7 @@ Set `"contextIncludeImported": true` in your config to opt in. It is off because
 
 ## When it stays silent
 
-`munin context` always exits 0 and prints nothing on any failure: a missing index, a model that is not downloaded yet, a config error, or an old index that does not track which chunks were imported. It never downloads the model and never blocks the prompt. At worst the prompt goes through untouched, as if the hook weren't registered.
+`munin context` always exits 0 and prints nothing on any failure: a missing index, a model that is not downloaded yet, a config error, or an old index that does not track which chunks were imported. It is just as silent after you change the model or replace its files, until you run `munin index` again. It never downloads the model and never blocks the prompt. At worst the prompt goes through untouched, as if the hook weren't registered.
 
 Prompts under about 15 words and slash commands (`/…`) are always skipped, because they give too little to search on.
 

@@ -122,9 +122,33 @@ test("createEmbedder never goes online for a broken local folder", async (t) => 
 	const { calls, loadLibrary } = fakeLibrary()
 	await assert.rejects(
 		createEmbedder({ model: path.join(dataDir, "gone"), modelRevision, dataDir }, { loadLibrary }),
+		/^Error: model folder not found: /
+	)
+	const empty = path.join(dataDir, "empty")
+	await mkdir(empty)
+	await assert.rejects(
+		createEmbedder({ model: empty, modelRevision, dataDir }, { loadLibrary }),
 		/tokenizer_config.json not found in/
 	)
 	assert.deepEqual(calls, [])
+})
+
+test("createEmbedder only suggests deleting a model folder that was already there", async (t) => {
+	const failures = ["not found"]
+	const cold = await makeDataDir(t, { cached: false })
+	await assert.rejects(
+		createEmbedder({ model, modelRevision, dataDir: cold }, fakeLibrary({ failures })),
+		(error) =>
+			/"model" in your config.*"modelRevision"/.test(error.message) && !/delete/.test(error.message)
+	)
+
+	// A download that stopped halfway leaves a folder without a tokenizer.
+	const half = await makeDataDir(t, { cached: false })
+	await mkdir(path.join(half, "models", modelRevision, model), { recursive: true })
+	await assert.rejects(
+		createEmbedder({ model, modelRevision, dataDir: half }, fakeLibrary({ failures })),
+		/delete .*model and try again/
+	)
 })
 
 test("createEmbedder says so when a downloaded model has no tokenizer", async (t) => {
