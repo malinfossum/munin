@@ -18,7 +18,7 @@
 // far more curated chunks than slots, curated hits filled every one of
 // them. importedTopK appends up to N imported hits *after* the topK
 // list rather than competing for it, so curated recall is never traded
-// away. 0 keeps the old behaviour exactly — proactive recall's spec'd
+// away. 0 keeps the old behavior exactly — proactive recall's spec'd
 // chunk cap depends on that.
 export function rankChunks(query, chunks, options) {
 	const {
