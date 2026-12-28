@@ -127,26 +127,6 @@ test("createEmbedder never goes online for a broken local folder", async (t) => 
 	assert.deepEqual(calls, [])
 })
 
-test("createEmbedder resolves a relative model folder from the working directory", async (t) => {
-	const dataDir = await makeDataDir(t, { cached: false })
-	const localModel = path.join(dataDir, "my-model")
-	await mkdir(localModel)
-	await writeFile(path.join(localModel, "tokenizer_config.json"), "{}")
-	const startDir = process.cwd()
-	const { calls, loadLibrary } = fakeLibrary()
-	process.chdir(dataDir)
-	try {
-		await createEmbedder(
-			{ model: "./my-model", modelRevision, dataDir },
-			{ offlineOnly: true, loadLibrary }
-		)
-		assert.equal(calls[0].name, path.resolve("my-model"))
-		assert.equal(calls[0].remote, false)
-	} finally {
-		process.chdir(startDir)
-	}
-})
-
 test("createEmbedder says so when a downloaded model has no tokenizer", async (t) => {
 	const dataDir = await makeDataDir(t, { cached: false })
 	const { loadLibrary } = fakeLibrary({ hasTokenizer: false })

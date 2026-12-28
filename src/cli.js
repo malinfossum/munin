@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadConfig } from "./config.js"
+import { hideHome, loadConfig } from "./config.js"
 import {
 	buildContextBlock,
 	filterInjectable,
@@ -150,7 +150,7 @@ async function runStatus() {
 		return
 	}
 	const { model, modelRevision, indexedAt, files, chunks } = index.meta
-	console.log(`Model:    ${model}`)
+	console.log(`Model:    ${hideHome(model)}`)
 	console.log(`Revision: ${modelRevision ?? "(not recorded)"}`)
 	console.log(`Indexed:  ${indexedAt}`)
 	console.log(`Files:    ${files}`)

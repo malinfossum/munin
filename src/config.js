@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -32,9 +32,8 @@ export async function loadConfig() {
 	if (!base) throw new Error("munin.config.json not found in the project root")
 	const checkoutLocal = path.join(projectRoot, "munin.config.local.json")
 	const isCheckout = existsSync(checkoutLocal)
-	const local = isCheckout
-		? await readConfigFile(checkoutLocal)
-		: await readConfigFile(path.join(userConfigDir(), "munin.config.json"))
+	const localPath = isCheckout ? checkoutLocal : path.join(userConfigDir(), "munin.config.json")
+	const local = await readConfigFile(localPath)
 	const config = { ...base, ...local }
 
 	if (!Array.isArray(config.sources) || config.sources.length === 0) {
@@ -44,6 +43,7 @@ export async function loadConfig() {
 		throw new Error('config needs a "model" name')
 	}
 
+	config.model = resolveModel(config.model, local?.model ? path.dirname(localPath) : projectRoot)
 	config.sources = config.sources.map(normalizeSource)
 	config.topK = config.topK ?? 5
 	config.minScore = config.minScore ?? 0.3
@@ -86,6 +86,46 @@ function expandHome(sourcePath) {
 		return path.join(homedir(), sourcePath.slice(1))
 	}
 	return sourcePath
+}
+
+// Hub names follow the library's own rule (isValidHfModelId in
+// @huggingface/transformers), so both agree on what is a name and what is a
+// folder path.
+function isHubName(name) {
+	return (
+		/^(\b[\w\-.]+\b\/)?\b[\w\-.]{1,96}\b$/.test(name) &&
+		!name.includes("..") &&
+		!name.includes("--") &&
+		!name.endsWith(".git") &&
+		!name.endsWith(".ipynb")
+	)
+}
+
+// "model" is a hub name or a folder of the user's own, written in any way a
+// path can be. A folder comes back absolute, and that is how the embedder
+// tells the two apart. Relative folders resolve from the config file's folder,
+// never the working directory: proactive recall runs from any project, and a
+// project must not be able to supply the model. "vendor/model" fits both, so
+// it means the folder when there is one.
+export function resolveModel(model, configDir) {
+	const folder = path.resolve(configDir, expandHome(model))
+	if (!isHubName(model)) return folder
+	return statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? folder : model
+}
+
+// Output may end up in a public issue, so the home folder, which holds the
+// username, is shown as "~" (spec: no absolute paths leak to users). Libraries
+// rewrite slashes and Windows ignores case, so both may differ from homedir().
+export function hideHome(text, home = homedir()) {
+	const folder = home.replace(/[\\/]+$/, "")
+	// A home that is a drive or filesystem root names nobody.
+	if (folder === "" || /^[a-z]:$/i.test(folder)) return text
+	const pattern = folder
+		.split(/[\\/]+/)
+		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+		.join("[\\\\/]+")
+	const nameChar = "[\\p{L}\\p{N}_-]"
+	return text.replace(new RegExp(`(?<!${nameChar})${pattern}(?!${nameChar})`, "giu"), "~")
 }
 
 // A source is "~/path" or { "path": "~/path", "weight": 0.8 } — curated

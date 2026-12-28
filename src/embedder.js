@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
-import { homedir } from "node:os"
 import path from "node:path"
+import { hideHome } from "./config.js"
 
 // Loads the embedding model once and returns an embed function.
 // Offline-first: loading from the local cache is always tried with remote
@@ -24,12 +24,11 @@ export async function createEmbedder(
 	env.cacheDir = path.join(dataDir, "models", modelRevision)
 	env.allowRemoteModels = false
 
-	// A path instead of a hub name is a model folder of the user's own. The
-	// library reads it in place, so it never shows up in the cache and is
-	// never downloaded.
-	const isLocalFolder = path.isAbsolute(model) || /^\.{1,2}[\\/]/.test(model)
-	const folder = isLocalFolder ? path.resolve(model) : path.join(env.cacheDir, model)
-	const source = isLocalFolder ? folder : model
+	// An absolute path is a model folder of the user's own (resolveModel in
+	// config.js). The library reads it in place, so it never shows up in the
+	// cache and is never downloaded.
+	const isLocalFolder = path.isAbsolute(model)
+	const folder = isLocalFolder ? model : path.join(env.cacheDir, model)
 	const hasTokenizer = () => existsSync(path.join(folder, "tokenizer_config.json"))
 
 	// Without its tokenizer the library returns a broken extractor instead of
@@ -46,7 +45,7 @@ export async function createEmbedder(
 		// Checked before the library runs: it remembers a missing tokenizer, and
 		// the retry below would then fail as well.
 		requireTokenizer()
-		extractor = await pipeline("feature-extraction", source)
+		extractor = await pipeline("feature-extraction", model)
 	} catch (error) {
 		// The hook path (spec M5) must never trigger the one-time download:
 		// a cold cache means silent no-injection upstream, not a 90 MB fetch
@@ -59,7 +58,7 @@ export async function createEmbedder(
 		)
 		env.allowRemoteModels = true
 		try {
-			extractor = await pipeline("feature-extraction", source)
+			extractor = await pipeline("feature-extraction", model)
 			requireTokenizer()
 		} catch (retryError) {
 			// A damaged file is never replaced, because the library reads its
@@ -75,10 +74,4 @@ export async function createEmbedder(
 		const output = await extractor(texts, { pooling: "mean", normalize: true })
 		return output.tolist()
 	}
-}
-
-// Error text may end up in a public issue, so the home folder, which holds
-// the username, is never printed (spec: no absolute paths leak to users).
-function hideHome(text) {
-	return text.replaceAll(homedir(), "~")
 }

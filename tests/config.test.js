@@ -1,9 +1,13 @@
 import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import {
+	hideHome,
 	normalizeImportSource,
 	normalizeSource,
+	resolveModel,
 	userConfigDir,
 	userDataDir,
 } from "../src/config.js"
@@ -65,4 +69,85 @@ test("windows falls back to the home directory when APPDATA is unset", () => {
 		userDataDir({}, "win32", "C:/Users/x"),
 		path.join("C:/Users/x", ".local", "share", "munin")
 	)
+})
+
+async function makeConfigDir(t) {
+	const configDir = await mkdtemp(path.join(tmpdir(), "munin-config-"))
+	t.after(() => rm(configDir, { recursive: true, force: true }))
+	return configDir
+}
+
+test("a hub name stays a hub name", async (t) => {
+	const configDir = await makeConfigDir(t)
+	for (const name of ["Xenova/all-MiniLM-L6-v2", "gpt2", "org/model.v1_5"]) {
+		assert.equal(resolveModel(name, configDir), name)
+	}
+})
+
+test("a relative model folder resolves from the config folder, however it is written", async (t) => {
+	const configDir = await makeConfigDir(t)
+	const written = [
+		".",
+		"..",
+		"./my-model",
+		"../my-model",
+		"models/vendor/my-model",
+		"my-model/",
+		"my model",
+		".models/my-model",
+		"modeller/språk",
+	]
+	for (const folder of written) {
+		assert.equal(resolveModel(folder, configDir), path.resolve(configDir, folder))
+	}
+})
+
+test("an absolute model folder is kept", async (t) => {
+	const configDir = await makeConfigDir(t)
+	const folder = path.join(configDir, "elsewhere", "my-model")
+	assert.equal(resolveModel(folder, configDir), folder)
+	assert.equal(resolveModel(folder + path.sep, configDir), folder)
+})
+
+test("a model folder may start with ~", async (t) => {
+	const configDir = await makeConfigDir(t)
+	assert.equal(resolveModel("~/my-model", configDir), path.join(homedir(), "my-model"))
+	assert.equal(resolveModel("~", configDir), homedir())
+})
+
+test("a model name that also fits a folder means the folder when it exists", async (t) => {
+	const configDir = await makeConfigDir(t)
+	assert.equal(resolveModel("vendor/my-model", configDir), "vendor/my-model")
+	const folder = path.join(configDir, "vendor", "my-model")
+	await mkdir(folder, { recursive: true })
+	assert.equal(resolveModel("vendor/my-model", configDir), folder)
+})
+
+const onWindows = { skip: process.platform !== "win32" && "Windows path forms" }
+
+test("Windows model folders work with backslashes, network shares and drive letters", onWindows, () => {
+	const configDir = "C:\\cfg"
+	assert.equal(resolveModel("vendor\\my-model", configDir), "C:\\cfg\\vendor\\my-model")
+	assert.equal(resolveModel(".\\my-model", configDir), "C:\\cfg\\my-model")
+	assert.equal(resolveModel("~\\my-model", configDir), path.join(homedir(), "my-model"))
+	assert.equal(resolveModel("D:/models/my-model", configDir), "D:\\models\\my-model")
+	assert.equal(
+		resolveModel("\\\\server\\share\\my-model", configDir),
+		"\\\\server\\share\\my-model"
+	)
+})
+
+test("hideHome replaces the home folder in any case and with either slash", () => {
+	const home = "C:\\Users\\Kari"
+	assert.equal(hideHome("not found in C:\\Users\\Kari\\m", home), "not found in ~\\m")
+	assert.equal(hideHome('open "c:/users/kari/m"', home), 'open "~/m"')
+	assert.equal(hideHome("C:\\Users\\Kari.", home), "~.")
+	assert.equal(hideHome("at /home/kari/m and /home/kari", "/home/kari/"), "at ~/m and ~")
+})
+
+test("hideHome leaves other folders alone", () => {
+	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/karianne/m")
+	assert.equal(hideHome("/mnt/home/kari/m", "/home/kari"), "/mnt/home/kari/m")
+	assert.equal(hideHome("/srv/m", "/"), "/srv/m")
+	assert.equal(hideHome("C:\\m", "C:\\"), "C:\\m")
 })
