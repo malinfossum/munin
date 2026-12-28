@@ -30,7 +30,7 @@ try {
 
 async function runIndex() {
 	const config = await loadConfig()
-	console.log("Loading embedding model (first run downloads it, ~30 MB)…")
+	console.log("Loading embedding model (first run downloads it, ~90 MB)…")
 	const embed = await createEmbedder(config)
 	const stats = await buildIndex(config, embed)
 	for (const skippedPath of stats.skipped) {
