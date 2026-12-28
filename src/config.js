@@ -158,7 +158,9 @@ function orNull(read) {
 // username, is shown as "~" (spec: no absolute paths leak to users). Libraries
 // rewrite slashes and Windows ignores case, so both may differ from homedir().
 // They also follow links, so the folder behind a linked home is hidden too.
-export function hideHome(text, home = homedir()) {
+export function hideHome(text, home = orNull(homedir)) {
+	// A container user without an account entry has no home folder to hide.
+	if (!home) return text
 	const real = orNull(() => realpathSync.native(home)) ?? home
 	// Longest first: with "kari" before "kari-nordmann", the rest of the longer
 	// name would stay readable. Spare slashes must not count as length.
@@ -179,12 +181,10 @@ function hideFolder(text, folder) {
 	// ("/app") the neighbors are ordinary folders and stay as they are.
 	const hideNeighbors = parent.slice(0, -1).includes("/")
 
-	const hide = (from, { toPattern, notBefore, nameGoesOn }) =>
+	const start = "(?<![\\p{L}\\p{N}_-])"
+	const hide = (from, { toPattern, startsAt, nameGoesOn }) =>
 		from.replace(
-			new RegExp(
-				`(?<!${notBefore})(${toPattern(parent)})${toPattern(name)}(?=(${nameGoesOn})?)`,
-				"giu"
-			),
+			new RegExp(`${startsAt}(${toPattern(parent)})${toPattern(name)}(?=(${nameGoesOn})?)`, "giu"),
 			(match, parentText, isNeighbor) => {
 				if (!isNeighbor) return "~"
 				return hideNeighbors ? `${parentText}~` : match
@@ -193,7 +193,7 @@ function hideFolder(text, folder) {
 
 	const hidden = hide(text, {
 		toPattern: (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "[\\\\/]+"),
-		notBefore: "[\\p{L}\\p{N}_-]",
+		startsAt: start,
 		// Dots need more of the name after them, because "kari." can end a sentence.
 		nameGoesOn: "\\.*[\\p{L}\\p{N}_-]",
 	})
@@ -203,7 +203,9 @@ function hideFolder(text, folder) {
 	// character that is not a letter or digit, and imported files keep that name.
 	return hide(hidden, {
 		toPattern: (part) => part.replace(/[^a-z0-9]/gi, "-"),
-		notBefore: "[\\p{L}\\p{N}]",
+		// "notes--data-app.md" is an ordinary note, so only a name that begins with
+		// the path counts. The importer can put "src1--" in front of it.
+		startsAt: `(?:${start}|(?<=${start}src\\d+--))`,
 		nameGoesOn: "[\\p{L}\\p{N}]",
 	})
 }

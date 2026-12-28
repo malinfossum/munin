@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { syncBuiltinESMExports } from "node:module"
+import os, { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import {
@@ -291,6 +292,19 @@ test("hideHome is not fooled by extra slashes in a linked home", async (t) => {
 	assert.equal(hideHome(path.join(real, "m"), `${home}///`), `~${path.sep}m`)
 })
 
+// A container user without an account entry has no home folder, and Node throws.
+test("hideHome leaves the text alone when there is no home folder", (t) => {
+	t.mock.method(os, "homedir", () => {
+		throw new Error("no home folder")
+	})
+	syncBuiltinESMExports()
+	t.after(() => {
+		t.mock.restoreAll()
+		syncBuiltinESMExports()
+	})
+	assert.equal(hideHome("/srv/m not found"), "/srv/m not found")
+})
+
 test("hideHome leaves other folders alone", () => {
 	assert.equal(hideHome("/mnt/home/kari/m", "/home/kari"), "/mnt/home/kari/m")
 	assert.equal(hideHome("/srv/m", "/"), "/srv/m")
@@ -298,4 +312,5 @@ test("hideHome leaves other folders alone", () => {
 	// Directly under the root there is no folder of homes, only neighbors.
 	assert.equal(hideHome("/app/m and /apps/m and /app-old", "/app"), "~/m and /apps/m and /app-old")
 	assert.equal(hideHome("notes--app.md", "/app"), "notes--app.md")
+	assert.equal(hideHome("notes--data-app.md", "/data/app"), "notes--data-app.md")
 })
