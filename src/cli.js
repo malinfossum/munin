@@ -65,7 +65,7 @@ async function runSearch(args) {
 	const results = rankChunks({ vector: queryVector, text: query }, index.chunks, {
 		...config,
 		today,
-	})
+	}).map(hideHomeInFile)
 
 	if (asJson) {
 		console.log(JSON.stringify(results.map(toResult), null, 2))
@@ -87,7 +87,7 @@ async function runImportCommand() {
 	const config = await loadConfig()
 	const stats = await runImport(config)
 	for (const failedPath of stats.failed) {
-		console.warn(`warning: failed to import: ${failedPath}`)
+		console.warn(`warning: failed to import: ${hideHome(failedPath)}`)
 	}
 	console.log(
 		`Imported ${stats.written} sessions (${stats.unchanged} unchanged, ${stats.skipped} empty, ${stats.failed.length} failed).`
@@ -130,7 +130,7 @@ async function runContext() {
 			today,
 		})
 		if (results.length === 0) return
-		process.stdout.write(buildContextBlock(results))
+		process.stdout.write(buildContextBlock(results.map(hideHomeInFile)))
 	} catch {
 		// any Munin error → no injection; the prompt proceeds untouched
 	}
@@ -156,6 +156,12 @@ async function runStatus() {
 	console.log(`Indexed:  ${indexedAt}`)
 	console.log(`Files:    ${files}`)
 	console.log(`Chunks:   ${chunks}`)
+}
+
+// Imported files are named after a project's path, so the name can hold the
+// home folder. The index keeps the real one.
+function hideHomeInFile(chunk) {
+	return { ...chunk, file: hideHome(chunk.file) }
 }
 
 function toResult({ file, heading, date, score, semantic, keyword, text }) {

@@ -70,6 +70,30 @@ test("a skipped link shows the home folder as ~", async (t) => {
 	assert.ok(!stderr.includes(home.home))
 })
 
+// Claude Code names a project folder after its path, username included.
+test("import and search show the home folder in a project name as ~", async (t) => {
+	const home = await makeHome(t, { importSources: ["~/projects"], minScore: 0 })
+	const dashed = home.home.replaceAll(/[^a-z0-9]/gi, "-")
+	const project = path.join(home.home, "projects", `${dashed}-code`)
+	await mkdir(project, { recursive: true })
+	const turn = { type: "user", timestamp: "2026-12-01", message: { content: "Tea is ready" } }
+	await writeFile(path.join(project, "good.jsonl"), JSON.stringify(turn))
+	await writeFile(path.join(project, "bad.jsonl"), JSON.stringify(turn))
+	// A folder where the converted file should go makes that one session fail.
+	const blocked = path.join(home.app, "data", "imported", `${dashed}-code--bad.jsonl.md`)
+	await mkdir(blocked, { recursive: true })
+
+	const failed = await munin(home, "import")
+	assert.match(failed.stderr, /failed to import: ~-code\/bad\.jsonl/)
+
+	await munin(home, "index")
+	for (const args of [["tea"], ["tea", "--json"]]) {
+		const { stdout } = await munin(home, "search", ...args)
+		assert.match(stdout, /~-code--good\.jsonl\.md/)
+		assert.ok(!stdout.includes(dashed))
+	}
+})
+
 test("replaced model files make search ask for a new index", async (t) => {
 	const home = await makeHome(t, {})
 	assert.match((await munin(home, "index")).stdout, /1 embedded, 0 reused/)

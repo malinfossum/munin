@@ -235,6 +235,25 @@ test("hideHome hides the username in a sibling folder but keeps the path apart",
 	assert.equal(hideHome("/home/kari_x/m", "/home/kari"), "/home/~_x/m")
 	assert.equal(hideHome("/home/kari-/m", "/home/kari"), "/home/~-/m")
 	assert.equal(hideHome("/home/kari.-old/m", "/home/kari"), "/home/~.-old/m")
+	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/~anne/m")
+	assert.equal(hideHome("C:\\Users\\Kari2", "C:\\Users\\Kari"), "C:\\Users\\~2")
+})
+
+// Claude Code names a project folder after its path, with a dash for every
+// character that is not a letter or digit.
+test("hideHome hides the home folder in a dashed project name", () => {
+	const home = "C:\\Users\\Kari"
+	assert.equal(hideHome("C--Users-Kari-code/a.jsonl", home), "~-code/a.jsonl")
+	assert.equal(hideHome("src1--c--users-kari--a.jsonl.md", home), "src1--~--a.jsonl.md")
+	assert.equal(hideHome("C--Users-Karianne-code", home), "C--Users-~anne-code")
+	assert.equal(hideHome("C--Users-Kari-N-code", "C:\\Users\\Kari.N"), "~-code")
+	assert.equal(hideHome("C--Users-K-re-code", "C:\\Users\\Kåre"), "~-code")
+	assert.equal(
+		hideHome("/home/kari/.claude/projects/-home-kari-code", "/home/kari/"),
+		"~/.claude/projects/~-code"
+	)
+	assert.equal(hideHome("src1---home-kari-code--a.md", "/home/kari"), "src1--~-code--a.md")
+	assert.equal(hideHome("stay-at-home-kari", "/home/kari"), "stay-at-home-kari")
 })
 
 // Libraries follow links, so an error can name the folder behind a linked home.
@@ -263,9 +282,20 @@ test("hideHome hides the whole name when a linked home extends the real one", as
 	)
 })
 
+test("hideHome is not fooled by extra slashes in a linked home", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "kari-n")
+	const home = path.join(dir, "kari")
+	await mkdir(real)
+	await symlink(real, home, "junction")
+	assert.equal(hideHome(path.join(real, "m"), `${home}///`), `~${path.sep}m`)
+})
+
 test("hideHome leaves other folders alone", () => {
-	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/karianne/m")
 	assert.equal(hideHome("/mnt/home/kari/m", "/home/kari"), "/mnt/home/kari/m")
 	assert.equal(hideHome("/srv/m", "/"), "/srv/m")
 	assert.equal(hideHome("C:\\m", "C:\\"), "C:\\m")
+	// Directly under the root there is no folder of homes, only neighbors.
+	assert.equal(hideHome("/app/m and /apps/m and /app-old", "/app"), "~/m and /apps/m and /app-old")
+	assert.equal(hideHome("notes--app.md", "/app"), "notes--app.md")
 })

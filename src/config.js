@@ -161,29 +161,51 @@ function orNull(read) {
 export function hideHome(text, home = homedir()) {
 	const real = orNull(() => realpathSync.native(home)) ?? home
 	// Longest first: with "kari" before "kari-nordmann", the rest of the longer
-	// name would stay readable.
-	const [first, second] = [real, home].sort((a, b) => b.length - a.length)
-	return hideFolder(hideFolder(text, first), second)
+	// name would stay readable. Spare slashes must not count as length.
+	return [real, home]
+		.map((folder) => folder.replace(/[\\/]+$/, "").replace(/[\\/]+/g, "/"))
+		.sort((a, b) => b.length - a.length)
+		.reduce(hideFolder, text)
 }
 
-function hideFolder(text, home) {
-	const folder = home.replace(/[\\/]+$/, "")
+function hideFolder(text, folder) {
 	// A home that is a drive or filesystem root names nobody.
 	if (folder === "" || /^[a-z]:$/i.test(folder)) return text
-	const pattern = folder
-		.split(/[\\/]+/)
-		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-		.join("[\\\\/]+")
-	const nameChar = "[\\p{L}\\p{N}_-]"
-	// "kari-old", "kari_x" and "kari.old" are other folders that still hold the
-	// username, so only the name is hidden and the path stays true. Dots need
-	// more of the name after them, because "kari." can end a sentence. A letter
-	// or digit right after makes it another name, like "karianne".
-	const sibling = `(?=([_-]|\\.+${nameChar})?)`
-	return text.replace(
-		new RegExp(`(?<!${nameChar})${pattern}(?![\\p{L}\\p{N}])${sibling}`, "giu"),
-		(match, isSibling) => (isSibling ? match.replace(/[^\\/]+$/, "~") : "~")
-	)
+	const nameStart = folder.lastIndexOf("/") + 1
+	const parent = folder.slice(0, nameStart)
+	const name = folder.slice(nameStart)
+	// "kari-old" and "karianne" are other folders, but they can hold the username
+	// too, so the name is hidden and the path stays true. Directly under the root
+	// ("/app") the neighbors are ordinary folders and stay as they are.
+	const hideNeighbors = parent.slice(0, -1).includes("/")
+
+	const hide = (from, { toPattern, notBefore, nameGoesOn }) =>
+		from.replace(
+			new RegExp(
+				`(?<!${notBefore})(${toPattern(parent)})${toPattern(name)}(?=(${nameGoesOn})?)`,
+				"giu"
+			),
+			(match, parentText, isNeighbor) => {
+				if (!isNeighbor) return "~"
+				return hideNeighbors ? `${parentText}~` : match
+			}
+		)
+
+	const hidden = hide(text, {
+		toPattern: (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "[\\\\/]+"),
+		notBefore: "[\\p{L}\\p{N}_-]",
+		// Dots need more of the name after them, because "kari." can end a sentence.
+		nameGoesOn: "\\.*[\\p{L}\\p{N}_-]",
+	})
+	// "-app" would match inside ordinary file names.
+	if (parent.length <= 1) return hidden
+	// Claude Code names a project folder after its path, with a dash for every
+	// character that is not a letter or digit, and imported files keep that name.
+	return hide(hidden, {
+		toPattern: (part) => part.replace(/[^a-z0-9]/gi, "-"),
+		notBefore: "[\\p{L}\\p{N}]",
+		nameGoesOn: "[\\p{L}\\p{N}]",
+	})
 }
 
 // A source is "~/path" or { "path": "~/path", "weight": 0.8 } — curated
