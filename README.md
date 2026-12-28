@@ -17,7 +17,7 @@ On npm as [`@malinfossum/munin`](https://www.npmjs.com/package/@malinfossum/muni
 
 Node (ESM), one dependency: `@huggingface/transformers` for local embeddings. Biome lints and
 formats the code (dev dependency only). No server, no API keys, no telemetry. The only network
-request Munin ever makes is the one-time model download (~30 MB); once the model is cached, remote
+request Munin ever makes is the one-time model download (~90 MB); once the model is cached, remote
 lookups are disabled in code and it runs fully offline.
 
 Embedding model: `Xenova/all-MiniLM-L6-v2`, the ONNX build of
@@ -33,7 +33,7 @@ npm install -g @malinfossum/munin
 munin index
 ```
 
-The first index run downloads the embedding model (~30 MB) once; after that Munin is fully
+The first index run downloads the embedding model (~90 MB) once; after that Munin is fully
 offline. Working on Munin itself instead? Clone the repo and use `node src/cli.js` in place of
 `munin`. The two are the same entry point:
 

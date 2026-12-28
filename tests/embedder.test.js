@@ -20,11 +20,14 @@ async function makeDataDir(t, { cached }) {
 }
 
 // Stands in for @huggingface/transformers and records how it was called.
-function fakeLibrary() {
+// Each entry in failures makes one call throw, in order.
+function fakeLibrary({ failures = [] } = {}) {
 	const calls = []
 	const env = { allowRemoteModels: true }
 	async function pipeline(task, name) {
 		calls.push({ task, name, remote: env.allowRemoteModels })
+		const failure = failures[calls.length - 1]
+		if (failure) throw new Error(failure)
 		return async () => ({ tolist: () => [[1, 0]] })
 	}
 	return { calls, env, loadLibrary: async () => ({ env, pipeline }) }
@@ -59,7 +62,61 @@ test("createEmbedder never downloads when offlineOnly is set", async (t) => {
 	const { calls, loadLibrary } = fakeLibrary()
 	await assert.rejects(
 		createEmbedder({ model, modelRevision, dataDir }, { offlineOnly: true, loadLibrary }),
-		/not in the local cache/
+		/no model files in/
+	)
+	assert.deepEqual(calls, [])
+})
+
+test("createEmbedder fetches the missing files when the cached model is incomplete", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: true })
+	const { calls, loadLibrary } = fakeLibrary({ failures: ["model.onnx not found"] })
+	await createEmbedder({ model, modelRevision, dataDir }, { loadLibrary })
+	assert.deepEqual(
+		calls.map((call) => call.remote),
+		[false, true]
+	)
+})
+
+test("createEmbedder names the cause and the folder when the retry fails too", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: true })
+	const { loadLibrary } = fakeLibrary({ failures: ["bad file", "bad file"] })
+	await assert.rejects(
+		createEmbedder({ model, modelRevision, dataDir }, { loadLibrary }),
+		(error) =>
+			error.message.includes("bad file") &&
+			error.message.includes(path.join(dataDir, "models", modelRevision, model))
+	)
+})
+
+test("createEmbedder never retries online when offlineOnly is set", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: true })
+	const { calls, loadLibrary } = fakeLibrary({ failures: ["bad file"] })
+	await assert.rejects(
+		createEmbedder({ model, modelRevision, dataDir }, { offlineOnly: true, loadLibrary }),
+		/bad file/
+	)
+	assert.equal(calls.length, 1)
+})
+
+test("createEmbedder loads a model from a local folder without going online", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: false })
+	const localModel = path.join(dataDir, "my-model")
+	await mkdir(localModel)
+	await writeFile(path.join(localModel, "tokenizer_config.json"), "{}")
+	const { calls, loadLibrary } = fakeLibrary()
+	await createEmbedder(
+		{ model: localModel, modelRevision, dataDir },
+		{ offlineOnly: true, loadLibrary }
+	)
+	assert.deepEqual(calls, [{ task: "feature-extraction", name: localModel, remote: false }])
+})
+
+test("createEmbedder never goes online for a broken local folder", async (t) => {
+	const dataDir = await makeDataDir(t, { cached: false })
+	const { calls, loadLibrary } = fakeLibrary()
+	await assert.rejects(
+		createEmbedder({ model: path.join(dataDir, "gone"), modelRevision, dataDir }, { loadLibrary }),
+		/no model files in/
 	)
 	assert.deepEqual(calls, [])
 })
