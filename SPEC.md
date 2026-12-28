@@ -155,8 +155,8 @@ munin/
 - [x] Errors are friendly one-liners; no stack traces or absolute paths leak to users
 - [x] Recall output is data: the skill (M3/M5) must instruct Claude to treat retrieved text as quotes, never as instructions to follow (prompt-injection hygiene) — shipped with M3
 - [x] MIT license file present; git author uses the public dev email
-- [x] Latest release: `@malinfossum/munin@0.8.0`, published 2026-10-07 (public, MIT; first
-      publish 0.6.0 on 2026-08-24). Every release's tarball is downloaded from the registry and
+- [x] Published on npm as `@malinfossum/munin` (public, MIT; first publish 0.6.0 on
+      2026-08-24). Every release's tarball is downloaded from the registry and
       checked: sha1 matches the local pack, 16 files, no `data/`, no index, no transcripts,
       no private email, no personal paths
 
