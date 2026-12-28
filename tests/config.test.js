@@ -231,6 +231,10 @@ test("hideHome replaces the home folder in any case and with either slash", () =
 test("hideHome hides the username in a sibling folder but keeps the path apart", () => {
 	assert.equal(hideHome("/home/kari.old/m", "/home/kari"), "/home/~.old/m")
 	assert.equal(hideHome("C:/Users/Kari.WORK/m", "C:\\Users\\Kari"), "C:/Users/~.WORK/m")
+	assert.equal(hideHome("C:\\Users\\Kari-old\\m", "C:\\Users\\Kari"), "C:\\Users\\~-old\\m")
+	assert.equal(hideHome("/home/kari_x/m", "/home/kari"), "/home/~_x/m")
+	assert.equal(hideHome("/home/kari-/m", "/home/kari"), "/home/~-/m")
+	assert.equal(hideHome("/home/kari.-old/m", "/home/kari"), "/home/~.-old/m")
 })
 
 // Libraries follow links, so an error can name the folder behind a linked home.
@@ -239,6 +243,19 @@ test("hideHome also hides the folder a linked home points to", async (t) => {
 	const real = path.join(dir, "disk", "kari")
 	const home = path.join(dir, "home")
 	await mkdir(real, { recursive: true })
+	await symlink(real, home, "junction")
+	assert.equal(
+		hideHome(`${path.join(real, "m")} and ${path.join(home, "m")}`, home),
+		`~${path.sep}m and ~${path.sep}m`
+	)
+})
+
+// Hiding "kari" first would leave the rest of "kari-nordmann" readable.
+test("hideHome hides the whole name when a linked home extends the real one", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "kari")
+	const home = path.join(dir, "kari-nordmann")
+	await mkdir(real)
 	await symlink(real, home, "junction")
 	assert.equal(
 		hideHome(`${path.join(real, "m")} and ${path.join(home, "m")}`, home),

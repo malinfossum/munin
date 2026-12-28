@@ -160,7 +160,10 @@ function orNull(read) {
 // They also follow links, so the folder behind a linked home is hidden too.
 export function hideHome(text, home = homedir()) {
 	const real = orNull(() => realpathSync.native(home)) ?? home
-	return hideFolder(hideFolder(text, real), home)
+	// Longest first: with "kari" before "kari-nordmann", the rest of the longer
+	// name would stay readable.
+	const [first, second] = [real, home].sort((a, b) => b.length - a.length)
+	return hideFolder(hideFolder(text, first), second)
 }
 
 function hideFolder(text, home) {
@@ -172,12 +175,13 @@ function hideFolder(text, home) {
 		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 		.join("[\\\\/]+")
 	const nameChar = "[\\p{L}\\p{N}_-]"
-	// Dots only count as part of a longer name when more of it follows:
-	// "kari." ends a sentence, but "kari.old" is another folder. That one still
-	// holds the username, so only the name is hidden and the path stays true.
-	const sibling = `(?=(\\.+${nameChar})?)`
+	// "kari-old", "kari_x" and "kari.old" are other folders that still hold the
+	// username, so only the name is hidden and the path stays true. Dots need
+	// more of the name after them, because "kari." can end a sentence. A letter
+	// or digit right after makes it another name, like "karianne".
+	const sibling = `(?=([_-]|\\.+${nameChar})?)`
 	return text.replace(
-		new RegExp(`(?<!${nameChar})${pattern}(?!${nameChar})${sibling}`, "giu"),
+		new RegExp(`(?<!${nameChar})${pattern}(?![\\p{L}\\p{N}])${sibling}`, "giu"),
 		(match, isSibling) => (isSibling ? match.replace(/[^\\/]+$/, "~") : "~")
 	)
 }
