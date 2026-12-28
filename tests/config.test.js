@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { syncBuiltinESMExports } from "node:module"
+import os, { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import {
@@ -58,6 +59,24 @@ test("without XDG variables the spec defaults apply", () => {
 		userDataDir({}, "linux", "/home/x"),
 		path.join("/home/x", ".local", "share", "munin")
 	)
+})
+
+// A container user without an account entry has no home folder, and Node throws.
+test("the configured folders work without a home folder", (t) => {
+	t.mock.method(os, "homedir", () => {
+		throw new Error("no home folder")
+	})
+	syncBuiltinESMExports()
+	t.after(() => {
+		t.mock.restoreAll()
+		syncBuiltinESMExports()
+	})
+	const xdg = { XDG_CONFIG_HOME: "/cfg", XDG_DATA_HOME: "/data" }
+	assert.equal(userConfigDir(xdg, "linux"), path.join("/cfg", "munin"))
+	assert.equal(userDataDir(xdg, "linux"), path.join("/data", "munin"))
+	const windows = { APPDATA: "C:/Roaming", LOCALAPPDATA: "C:/Local" }
+	assert.equal(userConfigDir(windows, "win32"), path.join("C:/Roaming", "munin"))
+	assert.equal(userDataDir(windows, "win32"), path.join("C:/Local", "munin"))
 })
 
 test("windows falls back to the home directory when APPDATA is unset", () => {

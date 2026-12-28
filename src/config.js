@@ -10,16 +10,18 @@ const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 // package. They must not sit inside the package directory: npm update
 // replaces its contents, which would wipe an index that takes minutes to
 // build. Platform arguments are injected so the rules stay testable.
-export function userConfigDir(env = process.env, platform = process.platform, home = homedir()) {
+// The home folder is only looked up when it is needed, because a container user
+// can lack one.
+export function userConfigDir(env = process.env, platform = process.platform, home) {
 	if (platform === "win32" && env.APPDATA) return path.join(env.APPDATA, "munin")
 	if (env.XDG_CONFIG_HOME) return path.join(env.XDG_CONFIG_HOME, "munin")
-	return path.join(home, ".config", "munin")
+	return path.join(home ?? homedir(), ".config", "munin")
 }
 
-export function userDataDir(env = process.env, platform = process.platform, home = homedir()) {
+export function userDataDir(env = process.env, platform = process.platform, home) {
 	if (platform === "win32" && env.LOCALAPPDATA) return path.join(env.LOCALAPPDATA, "munin")
 	if (env.XDG_DATA_HOME) return path.join(env.XDG_DATA_HOME, "munin")
-	return path.join(home, ".local", "share", "munin")
+	return path.join(home ?? homedir(), ".local", "share", "munin")
 }
 
 // munin.config.json is the committed default. The override is
