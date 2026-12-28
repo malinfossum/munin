@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import {
+	fingerprintModel,
 	hideHome,
+	loadConfig,
 	normalizeImportSource,
 	normalizeSource,
 	resolveModel,
@@ -140,6 +142,63 @@ test("every Windows way to write a model folder works", onWindows, () => {
 		resolveModel("\\\\?\\UNC\\server\\share\\my-model", configDir),
 		"\\\\server\\share\\my-model"
 	)
+	assert.equal(resolveModel("//?/D:/my-model", configDir), "D:\\my-model")
+	assert.equal(
+		resolveModel("//?/UNC/server/share/my-model", configDir),
+		"\\\\server\\share\\my-model"
+	)
+})
+
+test("a Windows volume path keeps its prefix, the only form it has", onWindows, () => {
+	const folder = "\\\\?\\Volume{0a1b2c3d-0000-0000-0000-100000000000}\\my-model"
+	assert.equal(resolveModel(folder, "C:\\cfg"), folder)
+})
+
+async function makeModelFolder(t) {
+	const folder = path.join(await makeConfigDir(t), "my-model")
+	await mkdir(path.join(folder, "onnx"), { recursive: true })
+	await writeFile(path.join(folder, "config.json"), "{}")
+	await writeFile(path.join(folder, "onnx", "model.onnx"), "weights")
+	return folder
+}
+
+test("a model folder keeps its fingerprint until a model file changes", async (t) => {
+	const folder = await makeModelFolder(t)
+	const before = fingerprintModel(folder)
+	assert.match(before, /^local-[0-9a-f]{12}$/)
+	await writeFile(path.join(folder, ".DS_Store"), "x")
+	await writeFile(path.join(folder, "README.md"), "x")
+	assert.equal(fingerprintModel(folder), before)
+
+	await writeFile(path.join(folder, "onnx", "model.onnx"), "longer weights")
+	const resized = fingerprintModel(folder)
+	assert.notEqual(resized, before)
+
+	// Same size, new time: a retrained model often has exactly as many bytes.
+	await utimes(path.join(folder, "config.json"), new Date(0), new Date(0))
+	assert.notEqual(fingerprintModel(folder), resized)
+})
+
+test("a missing model folder has a fingerprint too, so the embedder can report it", async (t) => {
+	const configDir = await makeConfigDir(t)
+	assert.match(fingerprintModel(path.join(configDir, "gone")), /^local-/)
+})
+
+test("loadConfig pins a model folder by its files and a hub model by modelRevision", async (t) => {
+	const folder = await makeModelFolder(t)
+	const root = path.dirname(folder)
+	const base = { sources: ["~/notes"], model: "org/model", modelRevision: "abc123" }
+	await writeFile(path.join(root, "munin.config.json"), JSON.stringify(base))
+	await writeFile(path.join(root, "munin.config.local.json"), "{}")
+	assert.equal((await loadConfig(root)).modelRevision, "abc123")
+
+	await writeFile(
+		path.join(root, "munin.config.local.json"),
+		JSON.stringify({ model: "./my-model", modelRevision: "def456" })
+	)
+	const config = await loadConfig(root)
+	assert.equal(config.model, folder)
+	assert.equal(config.modelRevision, fingerprintModel(folder))
 })
 
 test("hideHome replaces the home folder in any case and with either slash", () => {
@@ -147,11 +206,13 @@ test("hideHome replaces the home folder in any case and with either slash", () =
 	assert.equal(hideHome("not found in C:\\Users\\Kari\\m", home), "not found in ~\\m")
 	assert.equal(hideHome('open "c:/users/kari/m"', home), 'open "~/m"')
 	assert.equal(hideHome("C:\\Users\\Kari.", home), "~.")
+	assert.equal(hideHome("C:\\Users\\Kari... Try again", home), "~... Try again")
 	assert.equal(hideHome("at /home/kari/m and /home/kari", "/home/kari/"), "at ~/m and ~")
 })
 
 test("hideHome leaves other folders alone", () => {
 	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/karianne/m")
+	assert.equal(hideHome("/home/kari.old/m", "/home/kari"), "/home/kari.old/m")
 	assert.equal(hideHome("/mnt/home/kari/m", "/home/kari"), "/mnt/home/kari/m")
 	assert.equal(hideHome("/srv/m", "/"), "/srv/m")
 	assert.equal(hideHome("C:\\m", "C:\\"), "C:\\m")

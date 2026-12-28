@@ -34,6 +34,9 @@ export async function createEmbedder(
 	// Without its tokenizer the library returns a broken extractor instead of
 	// failing, so a missing file has to count as a failed load.
 	function requireTokenizer() {
+		if (isLocalFolder && !existsSync(folder)) {
+			throw new Error(`model folder not found: ${hideHome(folder)}`)
+		}
 		if (!hasTokenizer()) {
 			throw new Error(`tokenizer_config.json not found in ${hideHome(folder)}`)
 		}
@@ -41,6 +44,7 @@ export async function createEmbedder(
 
 	let extractor
 	const isCached = hasTokenizer()
+	const hadFolder = existsSync(folder)
 	try {
 		// Checked before the library runs: it remembers a missing tokenizer, and
 		// the retry below would then fail as well.
@@ -63,8 +67,12 @@ export async function createEmbedder(
 		} catch (retryError) {
 			// A damaged file is never replaced, because the library reads its
 			// cache before it downloads. Only deleting the folder clears it.
+			// Without a folder from an earlier run, the name is the likelier cause.
+			const advice = hadFolder
+				? `If you are online and this keeps happening, delete ${hideHome(folder)} and try again`
+				: 'Check that you are online and that "model" in your config is a name on the Hugging Face hub. To use a folder of your own, start it with ./ or write the full path'
 			throw new Error(
-				`could not load the embedding model (${hideHome(retryError.message)}). If you are online and this keeps happening, delete ${hideHome(folder)} and try again`,
+				`could not load the embedding model (${hideHome(retryError.message)}). ${advice}`,
 				{ cause: retryError }
 			)
 		}

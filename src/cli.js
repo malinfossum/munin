@@ -24,7 +24,7 @@ try {
 	else if (command === "context") await runContext()
 	else printUsage()
 } catch (error) {
-	console.error(`munin: ${error.message}`)
+	console.error(`munin: ${hideHome(error.message)}`)
 	process.exitCode = 1
 }
 
@@ -34,7 +34,7 @@ async function runIndex() {
 	const embed = await createEmbedder(config)
 	const stats = await buildIndex(config, embed)
 	for (const skippedPath of stats.skipped) {
-		console.warn(`warning: skipped link (not followed): ${skippedPath}`)
+		console.warn(`warning: skipped link (not followed): ${hideHome(skippedPath)}`)
 	}
 	console.log(
 		`Indexed ${stats.chunks} chunks from ${stats.files} files (${stats.embedded} embedded, ${stats.chunks - stats.embedded} reused).`

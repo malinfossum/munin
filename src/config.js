@@ -1,4 +1,5 @@
-import { existsSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, readdirSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -27,10 +28,10 @@ export function userDataDir(env = process.env, platform = process.platform, home
 // munin.config.json in the user config dir for an installed copy — and
 // the presence of the checkout file is what picks between them, so
 // working on Munin never reads or writes the installed copy's index.
-export async function loadConfig() {
-	const base = await readConfigFile(path.join(projectRoot, "munin.config.json"))
+export async function loadConfig(root = projectRoot) {
+	const base = await readConfigFile(path.join(root, "munin.config.json"))
 	if (!base) throw new Error("munin.config.json not found in the project root")
-	const checkoutLocal = path.join(projectRoot, "munin.config.local.json")
+	const checkoutLocal = path.join(root, "munin.config.local.json")
 	const isCheckout = existsSync(checkoutLocal)
 	const localPath = isCheckout ? checkoutLocal : path.join(userConfigDir(), "munin.config.json")
 	const local = await readConfigFile(localPath)
@@ -43,7 +44,7 @@ export async function loadConfig() {
 		throw new Error('config needs a "model" name')
 	}
 
-	config.model = resolveModel(config.model, local?.model ? path.dirname(localPath) : projectRoot)
+	config.model = resolveModel(config.model, local?.model ? path.dirname(localPath) : root)
 	config.sources = config.sources.map(normalizeSource)
 	config.topK = config.topK ?? 5
 	config.minScore = config.minScore ?? 0.3
@@ -51,7 +52,9 @@ export async function loadConfig() {
 	config.keywordWeight = config.keywordWeight ?? 0.3
 	config.recencyWeight = config.recencyWeight ?? 0.05
 	config.recencyHalfLifeDays = config.recencyHalfLifeDays ?? 90
-	config.modelRevision = config.modelRevision ?? "main"
+	config.modelRevision = path.isAbsolute(config.model)
+		? fingerprintModel(config.model)
+		: (config.modelRevision ?? "main")
 	config.importSources = (config.importSources ?? []).map(normalizeImportSource)
 	config.importedWeight = config.importedWeight ?? 0.25
 	config.contextMinScore = config.contextMinScore ?? 0.45
@@ -59,7 +62,7 @@ export async function loadConfig() {
 	config.importedMinScore = config.importedMinScore ?? 0.5
 	config.importedTopK = config.importedTopK ?? 2
 	config.contextIncludeImported = config.contextIncludeImported === true
-	config.dataDir = isCheckout ? path.join(projectRoot, "data") : userDataDir()
+	config.dataDir = isCheckout ? path.join(root, "data") : userDataDir()
 	config.importedDir = path.join(config.dataDir, "imported")
 	if (existsSync(config.importedDir)) {
 		config.sources.push({ path: config.importedDir, weight: config.importedWeight, imported: true })
@@ -110,10 +113,35 @@ function isHubName(name) {
 export function resolveModel(model, configDir) {
 	// Windows' long-path prefix (\\?\) allows no forward slashes, and the
 	// library adds them, so the plain form of the same path is used instead.
-	const plain = model.replace(/^\\\\\?\\(UNC\\)?/i, (_, unc) => (unc ? "\\\\" : ""))
+	// Only drives and network shares have one: \\?\Volume{...} stays as it is.
+	const plain = model.replace(/^[\\/]{2}\?[\\/](?:(UNC)[\\/]|(?=[a-z]:))/i, (_, unc) =>
+		unc ? "\\\\" : ""
+	)
 	const folder = path.resolve(configDir, expandHome(plain))
 	if (!isHubName(model)) return folder
 	return statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? folder : model
+}
+
+// A folder has no pinned commit, so its files stand in for one: replacing them
+// makes the index ask for a rebuild. Covers the names and folders the library
+// reads. Size and time instead of contents, because proactive recall runs this
+// on every prompt. An unreadable folder must not throw here: the embedder
+// reports it with a better message.
+export function fingerprintModel(folder) {
+	const hash = createHash("sha256")
+	for (const dir of [folder, path.join(folder, "onnx")]) {
+		try {
+			for (const name of readdirSync(dir).sort()) {
+				if (!/\.(json|onnx\w*)$/.test(name)) continue
+				const { size, mtimeMs } = statSync(path.join(dir, name))
+				hash.update(JSON.stringify([name, size, mtimeMs]))
+			}
+		} catch {
+			// missing or unreadable: the embedder says so
+		}
+		hash.update("\n")
+	}
+	return `local-${hash.digest("hex").slice(0, 12)}`
 }
 
 // Output may end up in a public issue, so the home folder, which holds the
@@ -128,7 +156,10 @@ export function hideHome(text, home = homedir()) {
 		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 		.join("[\\\\/]+")
 	const nameChar = "[\\p{L}\\p{N}_-]"
-	return text.replace(new RegExp(`(?<!${nameChar})${pattern}(?!${nameChar})`, "giu"), "~")
+	// Dots only count as part of a longer name when more of it follows, so
+	// "kari.old" is another folder and "kari." ends a sentence.
+	const longerName = `\\.*${nameChar}`
+	return text.replace(new RegExp(`(?<!${nameChar})${pattern}(?!${longerName})`, "giu"), "~")
 }
 
 // A source is "~/path" or { "path": "~/path", "weight": 0.8 } — curated
