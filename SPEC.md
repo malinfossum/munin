@@ -26,12 +26,15 @@ embedding-model download; after that it runs fully offline.
 ```
 munin/
 ├── src/
-│   ├── cli.js          # command routing: index | search | status
+│   ├── cli.js          # command routing: index | search | status | import | context
 │   ├── config.js       # loads munin.config.json, expands ~, validates
 │   ├── chunker.js      # markdown → chunks split by heading, with metadata
 │   ├── embedder.js     # local embeddings via @huggingface/transformers
 │   ├── indexer.js      # walks sources, embeds new/changed chunks (hash-incremental)
-│   ├── search.js       # ranking (cosine now, hybrid in M2)
+│   ├── search.js       # hybrid ranking: cosine, keywords, recency
+│   ├── importer.js     # session transcripts → dated markdown
+│   ├── scrub.js        # replaces secrets and ID numbers in imported text
+│   ├── context.js      # builds the proactive-recall block
 │   └── store.js        # index persistence (data/index.json)
 ├── tests/              # node --test, pure-logic modules only
 ├── data/               # index + model cache (gitignored — contains private memory text)
