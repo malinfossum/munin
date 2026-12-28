@@ -246,6 +246,8 @@ test("hideHome hides the home folder in a dashed project name", () => {
 	const home = "C:\\Users\\Kari"
 	assert.equal(hideHome("C--Users-Kari-code/a.jsonl", home), "~-code/a.jsonl")
 	assert.equal(hideHome("src1--c--users-kari--a.jsonl.md", home), "src1--~--a.jsonl.md")
+	assert.equal(hideHome("backup-C--Users-Kari-code", home), "backup-~-code")
+	assert.equal(hideHome("old_C--Users-Kari-code", home), "old_~-code")
 	assert.equal(hideHome("C--Users-Karianne-code", home), "C--Users-~anne-code")
 	assert.equal(hideHome("C--Users-Kari-N-code", "C:\\Users\\Kari.N"), "~-code")
 	assert.equal(hideHome("C--Users-K-re-code", "C:\\Users\\Kåre"), "~-code")
@@ -312,5 +314,4 @@ test("hideHome leaves other folders alone", () => {
 	// Directly under the root there is no folder of homes, only neighbors.
 	assert.equal(hideHome("/app/m and /apps/m and /app-old", "/app"), "~/m and /apps/m and /app-old")
 	assert.equal(hideHome("notes--app.md", "/app"), "notes--app.md")
-	assert.equal(hideHome("notes--data-app.md", "/data/app"), "notes--data-app.md")
 })

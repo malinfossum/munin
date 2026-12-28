@@ -181,10 +181,12 @@ function hideFolder(text, folder) {
 	// ("/app") the neighbors are ordinary folders and stay as they are.
 	const hideNeighbors = parent.slice(0, -1).includes("/")
 
-	const start = "(?<![\\p{L}\\p{N}_-])"
-	const hide = (from, { toPattern, startsAt, nameGoesOn }) =>
+	const hide = (from, { toPattern, notBefore, nameGoesOn }) =>
 		from.replace(
-			new RegExp(`${startsAt}(${toPattern(parent)})${toPattern(name)}(?=(${nameGoesOn})?)`, "giu"),
+			new RegExp(
+				`(?<!${notBefore})(${toPattern(parent)})${toPattern(name)}(?=(${nameGoesOn})?)`,
+				"giu"
+			),
 			(match, parentText, isNeighbor) => {
 				if (!isNeighbor) return "~"
 				return hideNeighbors ? `${parentText}~` : match
@@ -193,7 +195,7 @@ function hideFolder(text, folder) {
 
 	const hidden = hide(text, {
 		toPattern: (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "[\\\\/]+"),
-		startsAt: start,
+		notBefore: "[\\p{L}\\p{N}_-]",
 		// Dots need more of the name after them, because "kari." can end a sentence.
 		nameGoesOn: "\\.*[\\p{L}\\p{N}_-]",
 	})
@@ -203,9 +205,7 @@ function hideFolder(text, folder) {
 	// character that is not a letter or digit, and imported files keep that name.
 	return hide(hidden, {
 		toPattern: (part) => part.replace(/[^a-z0-9]/gi, "-"),
-		// "notes--data-app.md" is an ordinary note, so only a name that begins with
-		// the path counts. The importer can put "src1--" in front of it.
-		startsAt: `(?:${start}|(?<=${start}src\\d+--))`,
+		notBefore: "[\\p{L}\\p{N}]",
 		nameGoesOn: "[\\p{L}\\p{N}]",
 	})
 }
