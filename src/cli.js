@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadConfig } from "./config.js"
+import { hideHome, loadConfig } from "./config.js"
 import {
 	buildContextBlock,
 	filterInjectable,
@@ -30,7 +30,7 @@ try {
 
 async function runIndex() {
 	const config = await loadConfig()
-	console.log("Loading embedding model (first run downloads it, ~30 MB)…")
+	console.log("Loading embedding model (first run downloads it, ~90 MB)…")
 	const embed = await createEmbedder(config)
 	const stats = await buildIndex(config, embed)
 	for (const skippedPath of stats.skipped) {
@@ -150,7 +150,7 @@ async function runStatus() {
 		return
 	}
 	const { model, modelRevision, indexedAt, files, chunks } = index.meta
-	console.log(`Model:    ${model}`)
+	console.log(`Model:    ${hideHome(model)}`)
 	console.log(`Revision: ${modelRevision ?? "(not recorded)"}`)
 	console.log(`Indexed:  ${indexedAt}`)
 	console.log(`Files:    ${files}`)
