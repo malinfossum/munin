@@ -1,0 +1,109 @@
+import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+
+const repo = fileURLToPath(new URL("..", import.meta.url))
+
+// A copy of Munin inside its own home folder, so the checkout's config and
+// index are never touched. A stand-in replaces the embedding library.
+async function makeHome(t, config) {
+	const home = await mkdtemp(path.join(tmpdir(), "munin-cli-"))
+	t.after(() => rm(home, { recursive: true, force: true }))
+	const app = path.join(home, "app")
+	await cp(path.join(repo, "src"), path.join(app, "src"), { recursive: true })
+	await writeFile(path.join(app, "package.json"), '{ "type": "module" }')
+	await writeFile(
+		path.join(app, "munin.config.json"),
+		JSON.stringify({ sources: ["~/notes"], model: "./my-model" })
+	)
+	await writeFile(path.join(app, "munin.config.local.json"), JSON.stringify(config))
+
+	const library = path.join(app, "node_modules", "@huggingface", "transformers")
+	await mkdir(library, { recursive: true })
+	await writeFile(path.join(library, "package.json"), '{ "type": "module", "main": "index.js" }')
+	await writeFile(
+		path.join(library, "index.js"),
+		`export const env = {}
+export const pipeline = async () => async (texts) => ({ tolist: () => texts.map(() => [1, 0]) })
+`
+	)
+
+	const model = path.join(app, "my-model")
+	await mkdir(path.join(model, "onnx"), { recursive: true })
+	await writeFile(path.join(model, "tokenizer_config.json"), "{}")
+	await writeFile(path.join(model, "onnx", "model.onnx"), "weights")
+	await mkdir(path.join(home, "notes"))
+	await writeFile(path.join(home, "notes", "note.md"), "# Tea\n\nGreen tea at 80 degrees.\n")
+	return { home, app, model }
+}
+
+function munin({ home, app }, ...args) {
+	return new Promise((resolve) => {
+		execFile(
+			process.execPath,
+			[path.join(app, "src", "cli.js"), ...args],
+			{ env: { ...process.env, HOME: home, USERPROFILE: home } },
+			(error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })
+		)
+	})
+}
+
+test("an error shows the home folder as ~", async (t) => {
+	const home = await makeHome(t, { importSources: ["~/gone"] })
+	const { code, stderr } = await munin(home, "import")
+	assert.equal(code, 1)
+	assert.match(stderr, /import source not found or unreadable: ~[\\/]gone/)
+	assert.ok(!stderr.includes(home.home))
+})
+
+test("a skipped link shows the home folder as ~", async (t) => {
+	const home = await makeHome(t, {})
+	// A junction needs no admin rights on Windows. Elsewhere the type is ignored.
+	await symlink(home.model, path.join(home.home, "notes", "linked"), "junction")
+	const { code, stderr } = await munin(home, "index")
+	assert.equal(code, 0)
+	assert.match(stderr, /skipped link \(not followed\): ~[\\/]notes[\\/]linked/)
+	assert.ok(!stderr.includes(home.home))
+})
+
+// Claude Code names a project folder after its path, username included.
+test("import and search show the home folder in a project name as ~", async (t) => {
+	const home = await makeHome(t, { importSources: ["~/projects"], minScore: 0 })
+	const dashed = home.home.replaceAll(/[^a-z0-9]/gi, "-")
+	const project = path.join(home.home, "projects", `${dashed}-code`)
+	await mkdir(project, { recursive: true })
+	const turn = { type: "user", timestamp: "2026-12-01", message: { content: "Tea is ready" } }
+	await writeFile(path.join(project, "good.jsonl"), JSON.stringify(turn))
+	await writeFile(path.join(project, "bad.jsonl"), JSON.stringify(turn))
+	// A folder where the converted file should go makes that one session fail.
+	const blocked = path.join(home.app, "data", "imported", `${dashed}-code--bad.jsonl.md`)
+	await mkdir(blocked, { recursive: true })
+
+	const failed = await munin(home, "import")
+	assert.match(failed.stderr, /failed to import: ~-code\/bad\.jsonl/)
+
+	await munin(home, "index")
+	for (const args of [["tea"], ["tea", "--json"]]) {
+		const { stdout } = await munin(home, "search", ...args)
+		assert.match(stdout, /~-code--good\.jsonl\.md/)
+		assert.ok(!stdout.includes(dashed))
+	}
+})
+
+test("replaced model files make search ask for a new index", async (t) => {
+	const home = await makeHome(t, {})
+	assert.match((await munin(home, "index")).stdout, /1 embedded, 0 reused/)
+	assert.match((await munin(home, "index")).stdout, /0 embedded, 1 reused/)
+	assert.match((await munin(home, "search", "tea")).stdout, /note\.md/)
+
+	await writeFile(path.join(home.model, "onnx", "model.onnx"), "other weights")
+	assert.match((await munin(home, "search", "tea")).stderr, /run "munin index" to rebuild/)
+	assert.match((await munin(home, "index")).stdout, /1 embedded, 0 reused/)
+
+	await rm(home.model, { recursive: true })
+	assert.match((await munin(home, "search", "tea")).stderr, /model folder not found: ~/)
+})

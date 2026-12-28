@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
+import os, { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import {
+	fingerprintModel,
 	hideHome,
+	loadConfig,
 	normalizeImportSource,
 	normalizeSource,
 	resolveModel,
@@ -140,6 +143,81 @@ test("every Windows way to write a model folder works", onWindows, () => {
 		resolveModel("\\\\?\\UNC\\server\\share\\my-model", configDir),
 		"\\\\server\\share\\my-model"
 	)
+	assert.equal(resolveModel("//?/D:/my-model", configDir), "D:\\my-model")
+	assert.equal(
+		resolveModel("//?/UNC/server/share/my-model", configDir),
+		"\\\\server\\share\\my-model"
+	)
+})
+
+// \\?\Volume{...} takes no forward slashes, \\.\Volume{...} does.
+test("a Windows volume path gets the form that takes forward slashes", onWindows, () => {
+	const folder = "\\\\?\\Volume{0a1b2c3d-0000-0000-0000-100000000000}\\my-model"
+	assert.equal(resolveModel(folder, "C:\\cfg"), folder.replace("?", "."))
+})
+
+async function makeModelFolder(t) {
+	const folder = path.join(await makeConfigDir(t), "my-model")
+	await mkdir(path.join(folder, "onnx"), { recursive: true })
+	await writeFile(path.join(folder, "config.json"), "{}")
+	await writeFile(path.join(folder, "onnx", "model.onnx"), "weights")
+	return folder
+}
+
+test("a model folder keeps its fingerprint until a model file changes", async (t) => {
+	const folder = await makeModelFolder(t)
+	const before = fingerprintModel(folder)
+	assert.match(before, /^local-[0-9a-f]{12}$/)
+	await writeFile(path.join(folder, ".DS_Store"), "x")
+	await writeFile(path.join(folder, "trainer_state.json"), "{}")
+	await writeFile(path.join(folder, "onnx", ".DS_Store"), "x")
+	assert.equal(fingerprintModel(folder), before)
+
+	await writeFile(path.join(folder, "onnx", "model.onnx"), "longer weights")
+	const resized = fingerprintModel(folder)
+	assert.notEqual(resized, before)
+
+	// Same size, new time: a retrained model often has exactly as many bytes.
+	await utimes(path.join(folder, "config.json"), new Date(0), new Date(0))
+	assert.notEqual(fingerprintModel(folder), resized)
+})
+
+test("weights in a separate file count, also behind an unreadable entry", async (t) => {
+	const folder = await makeModelFolder(t)
+	// A dangling link, first in the folder. Tools leave these in model caches.
+	await symlink(path.join(folder, "gone"), path.join(folder, "onnx", "a.onnx"), "junction")
+	for (const name of ["model.onnx.data", "model.onnx_data_1", "model.data", "weights.bin"]) {
+		await writeFile(path.join(folder, "onnx", name), "old")
+		const before = fingerprintModel(folder)
+		await writeFile(path.join(folder, "onnx", name), "newer")
+		assert.notEqual(fingerprintModel(folder), before, name)
+	}
+})
+
+test("a missing model folder has a fingerprint too, so the embedder can report it", async (t) => {
+	const configDir = await makeConfigDir(t)
+	assert.match(fingerprintModel(path.join(configDir, "gone")), /^local-/)
+})
+
+test("loadConfig pins a model folder by its files and a hub model by modelRevision", async (t) => {
+	const folder = await makeModelFolder(t)
+	const root = path.dirname(folder)
+	const base = { sources: ["~/notes"], model: "org/model", modelRevision: "abc123" }
+	await writeFile(path.join(root, "munin.config.json"), JSON.stringify(base))
+	await writeFile(path.join(root, "munin.config.local.json"), "{}")
+	assert.equal((await loadConfig(root)).modelRevision, "abc123")
+
+	// The shipped pin is a commit of the shipped model, so it can't follow along.
+	const localConfig = path.join(root, "munin.config.local.json")
+	await writeFile(localConfig, JSON.stringify({ model: "org/other" }))
+	assert.equal((await loadConfig(root)).modelRevision, "main")
+	await writeFile(localConfig, JSON.stringify({ model: "org/other", modelRevision: "def456" }))
+	assert.equal((await loadConfig(root)).modelRevision, "def456")
+
+	await writeFile(localConfig, JSON.stringify({ model: "./my-model", modelRevision: "def456" }))
+	const config = await loadConfig(root)
+	assert.equal(config.model, folder)
+	assert.equal(config.modelRevision, fingerprintModel(folder))
 })
 
 test("hideHome replaces the home folder in any case and with either slash", () => {
@@ -147,12 +225,93 @@ test("hideHome replaces the home folder in any case and with either slash", () =
 	assert.equal(hideHome("not found in C:\\Users\\Kari\\m", home), "not found in ~\\m")
 	assert.equal(hideHome('open "c:/users/kari/m"', home), 'open "~/m"')
 	assert.equal(hideHome("C:\\Users\\Kari.", home), "~.")
+	assert.equal(hideHome("C:\\Users\\Kari... Try again", home), "~... Try again")
 	assert.equal(hideHome("at /home/kari/m and /home/kari", "/home/kari/"), "at ~/m and ~")
 })
 
+test("hideHome hides the username in a sibling folder but keeps the path apart", () => {
+	assert.equal(hideHome("/home/kari.old/m", "/home/kari"), "/home/~.old/m")
+	assert.equal(hideHome("C:/Users/Kari.WORK/m", "C:\\Users\\Kari"), "C:/Users/~.WORK/m")
+	assert.equal(hideHome("C:\\Users\\Kari-old\\m", "C:\\Users\\Kari"), "C:\\Users\\~-old\\m")
+	assert.equal(hideHome("/home/kari_x/m", "/home/kari"), "/home/~_x/m")
+	assert.equal(hideHome("/home/kari-/m", "/home/kari"), "/home/~-/m")
+	assert.equal(hideHome("/home/kari.-old/m", "/home/kari"), "/home/~.-old/m")
+	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/~anne/m")
+	assert.equal(hideHome("C:\\Users\\Kari2", "C:\\Users\\Kari"), "C:\\Users\\~2")
+})
+
+// Claude Code names a project folder after its path, with a dash for every
+// character that is not a letter or digit.
+test("hideHome hides the home folder in a dashed project name", () => {
+	const home = "C:\\Users\\Kari"
+	assert.equal(hideHome("C--Users-Kari-code/a.jsonl", home), "~-code/a.jsonl")
+	assert.equal(hideHome("src1--c--users-kari--a.jsonl.md", home), "src1--~--a.jsonl.md")
+	assert.equal(hideHome("backup-C--Users-Kari-code", home), "backup-~-code")
+	assert.equal(hideHome("old_C--Users-Kari-code", home), "old_~-code")
+	assert.equal(hideHome("C--Users-Karianne-code", home), "C--Users-~anne-code")
+	assert.equal(hideHome("C--Users-Kari-N-code", "C:\\Users\\Kari.N"), "~-code")
+	assert.equal(hideHome("C--Users-K-re-code", "C:\\Users\\Kåre"), "~-code")
+	assert.equal(
+		hideHome("/home/kari/.claude/projects/-home-kari-code", "/home/kari/"),
+		"~/.claude/projects/~-code"
+	)
+	assert.equal(hideHome("src1---home-kari-code--a.md", "/home/kari"), "src1--~-code--a.md")
+	assert.equal(hideHome("stay-at-home-kari", "/home/kari"), "stay-at-home-kari")
+})
+
+// Libraries follow links, so an error can name the folder behind a linked home.
+test("hideHome also hides the folder a linked home points to", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "disk", "kari")
+	const home = path.join(dir, "home")
+	await mkdir(real, { recursive: true })
+	await symlink(real, home, "junction")
+	assert.equal(
+		hideHome(`${path.join(real, "m")} and ${path.join(home, "m")}`, home),
+		`~${path.sep}m and ~${path.sep}m`
+	)
+})
+
+// Hiding "kari" first would leave the rest of "kari-nordmann" readable.
+test("hideHome hides the whole name when a linked home extends the real one", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "kari")
+	const home = path.join(dir, "kari-nordmann")
+	await mkdir(real)
+	await symlink(real, home, "junction")
+	assert.equal(
+		hideHome(`${path.join(real, "m")} and ${path.join(home, "m")}`, home),
+		`~${path.sep}m and ~${path.sep}m`
+	)
+})
+
+test("hideHome is not fooled by extra slashes in a linked home", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "kari-n")
+	const home = path.join(dir, "kari")
+	await mkdir(real)
+	await symlink(real, home, "junction")
+	assert.equal(hideHome(path.join(real, "m"), `${home}///`), `~${path.sep}m`)
+})
+
+// A container user without an account entry has no home folder, and Node throws.
+test("hideHome leaves the text alone when there is no home folder", (t) => {
+	t.mock.method(os, "homedir", () => {
+		throw new Error("no home folder")
+	})
+	syncBuiltinESMExports()
+	t.after(() => {
+		t.mock.restoreAll()
+		syncBuiltinESMExports()
+	})
+	assert.equal(hideHome("/srv/m not found"), "/srv/m not found")
+})
+
 test("hideHome leaves other folders alone", () => {
-	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/karianne/m")
 	assert.equal(hideHome("/mnt/home/kari/m", "/home/kari"), "/mnt/home/kari/m")
 	assert.equal(hideHome("/srv/m", "/"), "/srv/m")
 	assert.equal(hideHome("C:\\m", "C:\\"), "C:\\m")
+	// Directly under the root there is no folder of homes, only neighbors.
+	assert.equal(hideHome("/app/m and /apps/m and /app-old", "/app"), "~/m and /apps/m and /app-old")
+	assert.equal(hideHome("notes--app.md", "/app"), "notes--app.md")
 })
