@@ -108,7 +108,10 @@ function isHubName(name) {
 // project must not be able to supply the model. "vendor/model" fits both, so
 // it means the folder when there is one.
 export function resolveModel(model, configDir) {
-	const folder = path.resolve(configDir, expandHome(model))
+	// Windows' long-path prefix (\\?\) allows no forward slashes, and the
+	// library adds them, so the plain form of the same path is used instead.
+	const plain = model.replace(/^\\\\\?\\(UNC\\)?/i, (_, unc) => (unc ? "\\\\" : ""))
+	const folder = path.resolve(configDir, expandHome(plain))
 	if (!isHubName(model)) return folder
 	return statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? folder : model
 }

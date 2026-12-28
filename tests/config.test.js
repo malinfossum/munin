@@ -125,7 +125,7 @@ test("a model name that also fits a folder means the folder when it exists", asy
 
 const onWindows = { skip: process.platform !== "win32" && "Windows path forms" }
 
-test("Windows model folders work with backslashes, network shares and drive letters", onWindows, () => {
+test("every Windows way to write a model folder works", onWindows, () => {
 	const configDir = "C:\\cfg"
 	assert.equal(resolveModel("vendor\\my-model", configDir), "C:\\cfg\\vendor\\my-model")
 	assert.equal(resolveModel(".\\my-model", configDir), "C:\\cfg\\my-model")
@@ -133,6 +133,11 @@ test("Windows model folders work with backslashes, network shares and drive lett
 	assert.equal(resolveModel("D:/models/my-model", configDir), "D:\\models\\my-model")
 	assert.equal(
 		resolveModel("\\\\server\\share\\my-model", configDir),
+		"\\\\server\\share\\my-model"
+	)
+	assert.equal(resolveModel("\\\\?\\D:\\my-model", configDir), "D:\\my-model")
+	assert.equal(
+		resolveModel("\\\\?\\UNC\\server\\share\\my-model", configDir),
 		"\\\\server\\share\\my-model"
 	)
 })
