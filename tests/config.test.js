@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -169,6 +169,7 @@ test("a model folder keeps its fingerprint until a model file changes", async (t
 	assert.match(before, /^local-[0-9a-f]{12}$/)
 	await writeFile(path.join(folder, ".DS_Store"), "x")
 	await writeFile(path.join(folder, "trainer_state.json"), "{}")
+	await writeFile(path.join(folder, "onnx", ".DS_Store"), "x")
 	assert.equal(fingerprintModel(folder), before)
 
 	await writeFile(path.join(folder, "onnx", "model.onnx"), "longer weights")
@@ -184,7 +185,7 @@ test("weights in a separate file count, also behind an unreadable entry", async 
 	const folder = await makeModelFolder(t)
 	// A dangling link, first in the folder. Tools leave these in model caches.
 	await symlink(path.join(folder, "gone"), path.join(folder, "onnx", "a.onnx"), "junction")
-	for (const name of ["model.onnx.data", "model.onnx_data_1"]) {
+	for (const name of ["model.onnx.data", "model.onnx_data_1", "model.data", "weights.bin"]) {
 		await writeFile(path.join(folder, "onnx", name), "old")
 		const before = fingerprintModel(folder)
 		await writeFile(path.join(folder, "onnx", name), "newer")
@@ -230,6 +231,19 @@ test("hideHome replaces the home folder in any case and with either slash", () =
 test("hideHome hides the username in a sibling folder but keeps the path apart", () => {
 	assert.equal(hideHome("/home/kari.old/m", "/home/kari"), "/home/~.old/m")
 	assert.equal(hideHome("C:/Users/Kari.WORK/m", "C:\\Users\\Kari"), "C:/Users/~.WORK/m")
+})
+
+// Libraries follow links, so an error can name the folder behind a linked home.
+test("hideHome also hides the folder a linked home points to", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "disk", "kari")
+	const home = path.join(dir, "home")
+	await mkdir(real, { recursive: true })
+	await symlink(real, home, "junction")
+	assert.equal(
+		hideHome(`${path.join(real, "m")} and ${path.join(home, "m")}`, home),
+		`~${path.sep}m and ~${path.sep}m`
+	)
 })
 
 test("hideHome leaves other folders alone", () => {

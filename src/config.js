@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -125,15 +125,19 @@ export function resolveModel(model, configDir) {
 }
 
 // A folder has no pinned commit, so its files stand in for one: replacing them
-// makes the index ask for a rebuild. Only files that shape the vectors count,
-// weights in a separate file (model.onnx_data, model.onnx.data) included. Size
-// and time instead of contents, because proactive recall runs this on every
-// prompt. Nothing here may throw: the embedder reports a broken folder better.
+// makes the index ask for a rebuild. Every file in onnx/ counts, because weights
+// can be split into files of any name. Size and time instead of contents, because
+// proactive recall runs this on every prompt. Nothing here may throw: the
+// embedder reports a broken folder better.
 export function fingerprintModel(folder) {
 	const hash = createHash("sha256")
-	for (const dir of [folder, path.join(folder, "onnx")]) {
+	const modelFiles = [
+		[folder, /^(config|tokenizer|tokenizer_config)\.json$/],
+		[path.join(folder, "onnx"), /^[^.]/],
+	]
+	for (const [dir, counts] of modelFiles) {
 		for (const name of orNull(() => readdirSync(dir).sort()) ?? []) {
-			if (!/^(config|tokenizer|tokenizer_config)\.json$|\.onnx[\w.]*$/.test(name)) continue
+			if (!counts.test(name)) continue
 			const info = orNull(() => statSync(path.join(dir, name)))
 			hash.update(JSON.stringify([name, info?.size, info?.mtimeMs]))
 		}
@@ -153,7 +157,13 @@ function orNull(read) {
 // Output may end up in a public issue, so the home folder, which holds the
 // username, is shown as "~" (spec: no absolute paths leak to users). Libraries
 // rewrite slashes and Windows ignores case, so both may differ from homedir().
+// They also follow links, so the folder behind a linked home is hidden too.
 export function hideHome(text, home = homedir()) {
+	const real = orNull(() => realpathSync.native(home)) ?? home
+	return hideFolder(hideFolder(text, real), home)
+}
+
+function hideFolder(text, home) {
 	const folder = home.replace(/[\\/]+$/, "")
 	// A home that is a drive or filesystem root names nobody.
 	if (folder === "" || /^[a-z]:$/i.test(folder)) return text
