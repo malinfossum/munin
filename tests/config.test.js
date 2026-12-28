@@ -15,6 +15,18 @@ import {
 	userDataDir,
 } from "../src/config.js"
 
+// A container user without an account entry has no home folder, and Node throws.
+function removeHome(t) {
+	t.mock.method(os, "homedir", () => {
+		throw new Error("no home folder")
+	})
+	syncBuiltinESMExports()
+	t.after(() => {
+		t.mock.restoreAll()
+		syncBuiltinESMExports()
+	})
+}
+
 test("a plain string source gets weight 1", () => {
 	const source = normalizeSource("C:/memory")
 	assert.equal(source.path, "C:/memory")
@@ -59,6 +71,33 @@ test("without XDG variables the spec defaults apply", () => {
 	assert.equal(userConfigDir({}, "linux", "/home/x"), path.join("/home/x", ".config", "munin"))
 	assert.equal(
 		userDataDir({}, "linux", "/home/x"),
+		path.join("/home/x", ".local", "share", "munin")
+	)
+})
+
+test("the configured folders work without a home folder", (t) => {
+	removeHome(t)
+	const xdg = { XDG_CONFIG_HOME: "/cfg", XDG_DATA_HOME: "/data" }
+	assert.equal(userConfigDir(xdg, "linux"), path.join("/cfg", "munin"))
+	assert.equal(userDataDir(xdg, "linux"), path.join("/data", "munin"))
+	const windows = { APPDATA: "C:/Roaming", LOCALAPPDATA: "C:/Local" }
+	assert.equal(userConfigDir(windows, "win32"), path.join("C:/Roaming", "munin"))
+	assert.equal(userDataDir(windows, "win32"), path.join("C:/Local", "munin"))
+})
+
+test("a missing home folder is explained when it is needed", (t) => {
+	removeHome(t)
+	assert.throws(() => userConfigDir({}, "linux"), /no home folder.*XDG_CONFIG_HOME/)
+	assert.throws(() => userDataDir({}, "linux"), /no home folder.*XDG_DATA_HOME/)
+	assert.throws(() => normalizeSource("~/notes"), /"~\/notes".*full path/)
+})
+
+// A project must not be able to supply the config, and with it the model.
+test("a relative XDG folder is ignored, like the XDG spec says", () => {
+	const env = { XDG_CONFIG_HOME: ".config", XDG_DATA_HOME: "data" }
+	assert.equal(userConfigDir(env, "linux", "/home/x"), path.join("/home/x", ".config", "munin"))
+	assert.equal(
+		userDataDir(env, "linux", "/home/x"),
 		path.join("/home/x", ".local", "share", "munin")
 	)
 })
@@ -294,16 +333,8 @@ test("hideHome is not fooled by extra slashes in a linked home", async (t) => {
 	assert.equal(hideHome(path.join(real, "m"), `${home}///`), `~${path.sep}m`)
 })
 
-// A container user without an account entry has no home folder, and Node throws.
 test("hideHome leaves the text alone when there is no home folder", (t) => {
-	t.mock.method(os, "homedir", () => {
-		throw new Error("no home folder")
-	})
-	syncBuiltinESMExports()
-	t.after(() => {
-		t.mock.restoreAll()
-		syncBuiltinESMExports()
-	})
+	removeHome(t)
 	assert.equal(hideHome("/srv/m not found"), "/srv/m not found")
 })
 

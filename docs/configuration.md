@@ -11,6 +11,8 @@ An installed copy keeps both outside the package folder, because `npm update` re
 | Your config (`munin.config.json`) | `%APPDATA%\munin` | `$XDG_CONFIG_HOME/munin`, else `~/.config/munin` |
 | Index, model and imported text | `%LOCALAPPDATA%\munin` | `$XDG_DATA_HOME/munin`, else `~/.local/share/munin` |
 
+Without a home folder, for example in some containers, set these folders yourself and write full paths in your config. Relative `XDG_` paths are ignored.
+
 In a git checkout, create `munin.config.local.json` next to the committed `munin.config.json` instead. It is gitignored, and while it exists the index stays in the repo under `data/`. Working on Munin therefore never touches an installed copy's index, and your personal paths never enter the repo.
 
 ## Sources

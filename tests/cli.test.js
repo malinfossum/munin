@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const repo = fileURLToPath(new URL("..", import.meta.url))
 
@@ -41,12 +41,12 @@ export const pipeline = async () => async (texts) => ({ tolist: () => texts.map(
 	return { home, app, model }
 }
 
-function munin({ home, app }, ...args) {
+function munin({ home, app, env }, ...args) {
 	return new Promise((resolve) => {
 		execFile(
 			process.execPath,
 			[path.join(app, "src", "cli.js"), ...args],
-			{ env: { ...process.env, HOME: home, USERPROFILE: home } },
+			{ env: { ...process.env, HOME: home, USERPROFILE: home, ...env } },
 			(error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })
 		)
 	})
@@ -68,6 +68,35 @@ test("a skipped link shows the home folder as ~", async (t) => {
 	assert.equal(code, 0)
 	assert.match(stderr, /skipped link \(not followed\): ~[\\/]notes[\\/]linked/)
 	assert.ok(!stderr.includes(home.home))
+})
+
+test("an installed copy runs without a home folder", async (t) => {
+	const home = await makeHome(t, {})
+	const noHome = path.join(home.home, "no-home.mjs")
+	await writeFile(
+		noHome,
+		`import os from "node:os"
+import { syncBuiltinESMExports } from "node:module"
+os.homedir = () => { throw new Error("no home folder") }
+syncBuiltinESMExports()
+`
+	)
+	const settings = path.join(home.home, "settings")
+	await mkdir(path.join(settings, "munin"), { recursive: true })
+	const config = path.join(settings, "munin", "munin.config.json")
+	await rename(path.join(home.app, "munin.config.local.json"), config)
+	await writeFile(config, JSON.stringify({ sources: [path.join(home.home, "notes")] }))
+	home.env = {
+		NODE_OPTIONS: `--import ${pathToFileURL(noHome)}`,
+		APPDATA: settings,
+		LOCALAPPDATA: path.join(home.home, "data"),
+		XDG_CONFIG_HOME: settings,
+		XDG_DATA_HOME: path.join(home.home, "data"),
+	}
+	for (const args of [["index"], ["status"], ["search", "tea"]]) {
+		const { code, stderr } = await munin(home, ...args)
+		assert.equal(code, 0, stderr)
+	}
 })
 
 // Claude Code names a project folder after its path, username included.

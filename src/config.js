@@ -7,20 +7,36 @@ import { fileURLToPath } from "node:url"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
+const SET_FOLDERS = "set XDG_CONFIG_HOME and XDG_DATA_HOME to full paths"
+
 // Where a user's own config and index live once Munin is installed as a
 // package. They must not sit inside the package directory: npm update
 // replaces its contents, which would wipe an index that takes minutes to
 // build. Platform arguments are injected so the rules stay testable.
-export function userConfigDir(env = process.env, platform = process.platform, home = homedir()) {
+// The home folder is only looked up when it is needed, because a container user
+// can lack one.
+export function userConfigDir(env = process.env, platform = process.platform, home) {
 	if (platform === "win32" && env.APPDATA) return path.join(env.APPDATA, "munin")
-	if (env.XDG_CONFIG_HOME) return path.join(env.XDG_CONFIG_HOME, "munin")
-	return path.join(home, ".config", "munin")
+	if (isFullPath(env.XDG_CONFIG_HOME)) return path.join(env.XDG_CONFIG_HOME, "munin")
+	return path.join(home ?? requireHome(SET_FOLDERS), ".config", "munin")
 }
 
-export function userDataDir(env = process.env, platform = process.platform, home = homedir()) {
+export function userDataDir(env = process.env, platform = process.platform, home) {
 	if (platform === "win32" && env.LOCALAPPDATA) return path.join(env.LOCALAPPDATA, "munin")
-	if (env.XDG_DATA_HOME) return path.join(env.XDG_DATA_HOME, "munin")
-	return path.join(home, ".local", "share", "munin")
+	if (isFullPath(env.XDG_DATA_HOME)) return path.join(env.XDG_DATA_HOME, "munin")
+	return path.join(home ?? requireHome(SET_FOLDERS), ".local", "share", "munin")
+}
+
+// The XDG spec says to ignore relative paths. They would also start from the
+// working directory, and let a project supply the config.
+function isFullPath(folder) {
+	return folder !== undefined && path.isAbsolute(folder)
+}
+
+function requireHome(advice) {
+	const home = orNull(homedir)
+	if (!home) throw new Error(`no home folder found: ${advice}`)
+	return home
 }
 
 // munin.config.json is the committed default. The override is
@@ -88,7 +104,10 @@ async function readConfigFile(filePath) {
 
 function expandHome(sourcePath) {
 	if (sourcePath.startsWith("~")) {
-		return path.join(homedir(), sourcePath.slice(1))
+		return path.join(
+			requireHome(`write "${sourcePath}" as a full path in your config`),
+			sourcePath.slice(1)
+		)
 	}
 	return sourcePath
 }
