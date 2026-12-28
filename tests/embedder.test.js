@@ -138,7 +138,8 @@ test("createEmbedder only suggests deleting a model folder that was already ther
 	const cold = await makeDataDir(t, { cached: false })
 	await assert.rejects(
 		createEmbedder({ model, modelRevision, dataDir: cold }, fakeLibrary({ failures })),
-		(error) => /"model" in your config/.test(error.message) && !/delete/.test(error.message)
+		(error) =>
+			/"model" in your config.*"modelRevision"/.test(error.message) && !/delete/.test(error.message)
 	)
 
 	// A download that stopped halfway leaves a folder without a tokenizer.

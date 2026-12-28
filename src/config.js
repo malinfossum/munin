@@ -52,9 +52,11 @@ export async function loadConfig(root = projectRoot) {
 	config.keywordWeight = config.keywordWeight ?? 0.3
 	config.recencyWeight = config.recencyWeight ?? 0.05
 	config.recencyHalfLifeDays = config.recencyHalfLifeDays ?? 90
+	// The shipped pin is a commit of the shipped model and exists nowhere else.
+	const revision = config.model === base.model ? config.modelRevision : local?.modelRevision
 	config.modelRevision = path.isAbsolute(config.model)
 		? fingerprintModel(config.model)
-		: (config.modelRevision ?? "main")
+		: (revision ?? "main")
 	config.importSources = (config.importSources ?? []).map(normalizeImportSource)
 	config.importedWeight = config.importedWeight ?? 0.25
 	config.contextMinScore = config.contextMinScore ?? 0.45
@@ -112,36 +114,40 @@ function isHubName(name) {
 // it means the folder when there is one.
 export function resolveModel(model, configDir) {
 	// Windows' long-path prefix (\\?\) allows no forward slashes, and the
-	// library adds them, so the plain form of the same path is used instead.
-	// Only drives and network shares have one: \\?\Volume{...} stays as it is.
-	const plain = model.replace(/^[\\/]{2}\?[\\/](?:(UNC)[\\/]|(?=[a-z]:))/i, (_, unc) =>
-		unc ? "\\\\" : ""
-	)
+	// library adds them, so an equal form that does allow them is used instead.
+	const plain = model
+		.replace(/^[\\/]{2}\?[\\/]UNC[\\/]/i, "\\\\")
+		.replace(/^[\\/]{2}\?[\\/](?=[a-z]:)/i, "")
+		.replace(/^[\\/]{2}\?[\\/]/, "\\\\.\\")
 	const folder = path.resolve(configDir, expandHome(plain))
 	if (!isHubName(model)) return folder
 	return statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? folder : model
 }
 
 // A folder has no pinned commit, so its files stand in for one: replacing them
-// makes the index ask for a rebuild. Covers the names and folders the library
-// reads. Size and time instead of contents, because proactive recall runs this
-// on every prompt. An unreadable folder must not throw here: the embedder
-// reports it with a better message.
+// makes the index ask for a rebuild. Only files that shape the vectors count,
+// weights in a separate file (model.onnx_data, model.onnx.data) included. Size
+// and time instead of contents, because proactive recall runs this on every
+// prompt. Nothing here may throw: the embedder reports a broken folder better.
 export function fingerprintModel(folder) {
 	const hash = createHash("sha256")
 	for (const dir of [folder, path.join(folder, "onnx")]) {
-		try {
-			for (const name of readdirSync(dir).sort()) {
-				if (!/\.(json|onnx\w*)$/.test(name)) continue
-				const { size, mtimeMs } = statSync(path.join(dir, name))
-				hash.update(JSON.stringify([name, size, mtimeMs]))
-			}
-		} catch {
-			// missing or unreadable: the embedder says so
+		for (const name of orNull(() => readdirSync(dir).sort()) ?? []) {
+			if (!/^(config|tokenizer|tokenizer_config)\.json$|\.onnx[\w.]*$/.test(name)) continue
+			const info = orNull(() => statSync(path.join(dir, name)))
+			hash.update(JSON.stringify([name, info?.size, info?.mtimeMs]))
 		}
 		hash.update("\n")
 	}
 	return `local-${hash.digest("hex").slice(0, 12)}`
+}
+
+function orNull(read) {
+	try {
+		return read()
+	} catch {
+		return null
+	}
 }
 
 // Output may end up in a public issue, so the home folder, which holds the
@@ -156,10 +162,14 @@ export function hideHome(text, home = homedir()) {
 		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 		.join("[\\\\/]+")
 	const nameChar = "[\\p{L}\\p{N}_-]"
-	// Dots only count as part of a longer name when more of it follows, so
-	// "kari.old" is another folder and "kari." ends a sentence.
-	const longerName = `\\.*${nameChar}`
-	return text.replace(new RegExp(`(?<!${nameChar})${pattern}(?!${longerName})`, "giu"), "~")
+	// Dots only count as part of a longer name when more of it follows:
+	// "kari." ends a sentence, but "kari.old" is another folder. That one still
+	// holds the username, so only the name is hidden and the path stays true.
+	const sibling = `(?=(\\.+${nameChar})?)`
+	return text.replace(
+		new RegExp(`(?<!${nameChar})${pattern}(?!${nameChar})${sibling}`, "giu"),
+		(match, isSibling) => (isSibling ? match.replace(/[^\\/]+$/, "~") : "~")
+	)
 }
 
 // A source is "~/path" or { "path": "~/path", "weight": 0.8 } — curated

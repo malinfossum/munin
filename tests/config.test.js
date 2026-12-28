@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -149,9 +149,10 @@ test("every Windows way to write a model folder works", onWindows, () => {
 	)
 })
 
-test("a Windows volume path keeps its prefix, the only form it has", onWindows, () => {
+// \\?\Volume{...} takes no forward slashes, \\.\Volume{...} does.
+test("a Windows volume path gets the form that takes forward slashes", onWindows, () => {
 	const folder = "\\\\?\\Volume{0a1b2c3d-0000-0000-0000-100000000000}\\my-model"
-	assert.equal(resolveModel(folder, "C:\\cfg"), folder)
+	assert.equal(resolveModel(folder, "C:\\cfg"), folder.replace("?", "."))
 })
 
 async function makeModelFolder(t) {
@@ -167,7 +168,7 @@ test("a model folder keeps its fingerprint until a model file changes", async (t
 	const before = fingerprintModel(folder)
 	assert.match(before, /^local-[0-9a-f]{12}$/)
 	await writeFile(path.join(folder, ".DS_Store"), "x")
-	await writeFile(path.join(folder, "README.md"), "x")
+	await writeFile(path.join(folder, "trainer_state.json"), "{}")
 	assert.equal(fingerprintModel(folder), before)
 
 	await writeFile(path.join(folder, "onnx", "model.onnx"), "longer weights")
@@ -177,6 +178,18 @@ test("a model folder keeps its fingerprint until a model file changes", async (t
 	// Same size, new time: a retrained model often has exactly as many bytes.
 	await utimes(path.join(folder, "config.json"), new Date(0), new Date(0))
 	assert.notEqual(fingerprintModel(folder), resized)
+})
+
+test("weights in a separate file count, also behind an unreadable entry", async (t) => {
+	const folder = await makeModelFolder(t)
+	// A dangling link, first in the folder. Tools leave these in model caches.
+	await symlink(path.join(folder, "gone"), path.join(folder, "onnx", "a.onnx"), "junction")
+	for (const name of ["model.onnx.data", "model.onnx_data_1"]) {
+		await writeFile(path.join(folder, "onnx", name), "old")
+		const before = fingerprintModel(folder)
+		await writeFile(path.join(folder, "onnx", name), "newer")
+		assert.notEqual(fingerprintModel(folder), before, name)
+	}
 })
 
 test("a missing model folder has a fingerprint too, so the embedder can report it", async (t) => {
@@ -192,10 +205,14 @@ test("loadConfig pins a model folder by its files and a hub model by modelRevisi
 	await writeFile(path.join(root, "munin.config.local.json"), "{}")
 	assert.equal((await loadConfig(root)).modelRevision, "abc123")
 
-	await writeFile(
-		path.join(root, "munin.config.local.json"),
-		JSON.stringify({ model: "./my-model", modelRevision: "def456" })
-	)
+	// The shipped pin is a commit of the shipped model, so it can't follow along.
+	const localConfig = path.join(root, "munin.config.local.json")
+	await writeFile(localConfig, JSON.stringify({ model: "org/other" }))
+	assert.equal((await loadConfig(root)).modelRevision, "main")
+	await writeFile(localConfig, JSON.stringify({ model: "org/other", modelRevision: "def456" }))
+	assert.equal((await loadConfig(root)).modelRevision, "def456")
+
+	await writeFile(localConfig, JSON.stringify({ model: "./my-model", modelRevision: "def456" }))
 	const config = await loadConfig(root)
 	assert.equal(config.model, folder)
 	assert.equal(config.modelRevision, fingerprintModel(folder))
@@ -210,9 +227,13 @@ test("hideHome replaces the home folder in any case and with either slash", () =
 	assert.equal(hideHome("at /home/kari/m and /home/kari", "/home/kari/"), "at ~/m and ~")
 })
 
+test("hideHome hides the username in a sibling folder but keeps the path apart", () => {
+	assert.equal(hideHome("/home/kari.old/m", "/home/kari"), "/home/~.old/m")
+	assert.equal(hideHome("C:/Users/Kari.WORK/m", "C:\\Users\\Kari"), "C:/Users/~.WORK/m")
+})
+
 test("hideHome leaves other folders alone", () => {
 	assert.equal(hideHome("/home/karianne/m", "/home/kari"), "/home/karianne/m")
-	assert.equal(hideHome("/home/kari.old/m", "/home/kari"), "/home/kari.old/m")
 	assert.equal(hideHome("/mnt/home/kari/m", "/home/kari"), "/mnt/home/kari/m")
 	assert.equal(hideHome("/srv/m", "/"), "/srv/m")
 	assert.equal(hideHome("C:\\m", "C:\\"), "C:\\m")

@@ -6,7 +6,7 @@ import {
 	parseHookPrompt,
 	shouldSkipPrompt,
 } from "./context.js"
-import { createEmbedder } from "./embedder.js"
+import { createEmbedder, requireModelFolder } from "./embedder.js"
 import { runImport } from "./importer.js"
 import { buildIndex } from "./indexer.js"
 import { rankChunks } from "./search.js"
@@ -52,6 +52,7 @@ async function runSearch(args) {
 	const config = await loadConfig()
 	const index = await loadIndex(config.dataDir)
 	if (!index) throw new Error('no index yet — run "munin index" first')
+	requireModelFolder(config.model)
 	if (index.meta.model !== config.model || index.meta.modelRevision !== config.modelRevision) {
 		throw new Error(
 			'the index was built with a different model or revision — run "munin index" to rebuild'

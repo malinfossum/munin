@@ -2,6 +2,14 @@ import { existsSync } from "node:fs"
 import path from "node:path"
 import { hideHome } from "./config.js"
 
+// An absolute path is a model folder of the user's own (resolveModel in
+// config.js).
+export function requireModelFolder(model) {
+	if (path.isAbsolute(model) && !existsSync(model)) {
+		throw new Error(`model folder not found: ${hideHome(model)}`)
+	}
+}
+
 // Loads the embedding model once and returns an embed function.
 // Offline-first: loading from the local cache is always tried with remote
 // lookups disabled, so a hub outage can never break indexing. Only when the
@@ -14,6 +22,7 @@ export async function createEmbedder(
 	{ model, modelRevision, dataDir },
 	{ offlineOnly = false, loadLibrary = () => import("@huggingface/transformers") } = {}
 ) {
+	requireModelFolder(model)
 	const { env, pipeline } = await loadLibrary()
 	// The pin lives in the download address and the cache folder, not in the
 	// library's revision option: transformers 4.3 drops that option for
@@ -24,9 +33,8 @@ export async function createEmbedder(
 	env.cacheDir = path.join(dataDir, "models", modelRevision)
 	env.allowRemoteModels = false
 
-	// An absolute path is a model folder of the user's own (resolveModel in
-	// config.js). The library reads it in place, so it never shows up in the
-	// cache and is never downloaded.
+	// The library reads a folder of the user's own in place, so it never shows
+	// up in the cache and is never downloaded.
 	const isLocalFolder = path.isAbsolute(model)
 	const folder = isLocalFolder ? model : path.join(env.cacheDir, model)
 	const hasTokenizer = () => existsSync(path.join(folder, "tokenizer_config.json"))
@@ -34,9 +42,6 @@ export async function createEmbedder(
 	// Without its tokenizer the library returns a broken extractor instead of
 	// failing, so a missing file has to count as a failed load.
 	function requireTokenizer() {
-		if (isLocalFolder && !existsSync(folder)) {
-			throw new Error(`model folder not found: ${hideHome(folder)}`)
-		}
 		if (!hasTokenizer()) {
 			throw new Error(`tokenizer_config.json not found in ${hideHome(folder)}`)
 		}
@@ -67,10 +72,10 @@ export async function createEmbedder(
 		} catch (retryError) {
 			// A damaged file is never replaced, because the library reads its
 			// cache before it downloads. Only deleting the folder clears it.
-			// Without a folder from an earlier run, the name is the likelier cause.
+			// Without a folder from an earlier run, the config is the likelier cause.
 			const advice = hadFolder
 				? `If you are online and this keeps happening, delete ${hideHome(folder)} and try again`
-				: 'Check that you are online and that "model" in your config is a name on the Hugging Face hub. To use a folder of your own, start it with ./ or write the full path'
+				: 'Check that you are online and that "model" in your config is a name on the Hugging Face hub, with "modelRevision" as one of its revisions. To use a folder of your own, start it with ./ or write the full path'
 			throw new Error(
 				`could not load the embedding model (${hideHome(retryError.message)}). ${advice}`,
 				{ cause: retryError }

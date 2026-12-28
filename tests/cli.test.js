@@ -79,4 +79,7 @@ test("replaced model files make search ask for a new index", async (t) => {
 	await writeFile(path.join(home.model, "onnx", "model.onnx"), "other weights")
 	assert.match((await munin(home, "search", "tea")).stderr, /run "munin index" to rebuild/)
 	assert.match((await munin(home, "index")).stdout, /1 embedded, 0 reused/)
+
+	await rm(home.model, { recursive: true })
+	assert.match((await munin(home, "search", "tea")).stderr, /model folder not found: ~/)
 })
