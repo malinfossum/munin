@@ -259,6 +259,63 @@ test("loadConfig pins a model folder by its files and a hub model by modelRevisi
 	assert.equal(config.modelRevision, fingerprintModel(folder))
 })
 
+// Indexing the default folder instead would read a folder the user did not pick.
+test("a config that cannot be read is an error, not a missing config", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	// A folder in the file's place fails to read on every platform.
+	await mkdir(localConfig)
+	// The full path, because the shipped config and the user's share a name.
+	await assert.rejects(loadConfig(root), { message: `could not read ${localConfig} (EISDIR)` })
+})
+
+test("a config behind a broken link is an error, not a missing config", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	try {
+		await symlink(path.join(root, "gone"), localConfig, "junction")
+	} catch {
+		t.skip("cannot create links in this environment")
+		return
+	}
+	await assert.rejects(loadConfig(root), { message: `could not read ${localConfig} (ENOENT)` })
+})
+
+test("a config that is not a JSON object is an error", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	for (const content of ["null", "false", '["~/mine"]', '"~/mine"', "{"]) {
+		await writeFile(localConfig, content)
+		await assert.rejects(
+			loadConfig(root),
+			{ message: `${localConfig} is not a valid JSON object` },
+			`content: ${content}`
+		)
+	}
+})
+
+// Containers can set the home folder to /dev/null, and no path under a file exists.
+test("the defaults apply when there is no config of the user's own", async (t) => {
+	const { root, baseConfig } = await makeCheckout(t)
+	const { APPDATA, XDG_CONFIG_HOME } = process.env
+	t.after(() => setEnv({ APPDATA, XDG_CONFIG_HOME }))
+	for (const configHome of [path.join(root, "gone"), baseConfig]) {
+		setEnv({ APPDATA: configHome, XDG_CONFIG_HOME: configHome })
+		assert.equal((await loadConfig(root)).sources[0].path, "/notes")
+	}
+})
+
+async function makeCheckout(t) {
+	const root = await makeConfigDir(t)
+	const baseConfig = path.join(root, "munin.config.json")
+	await writeFile(baseConfig, JSON.stringify({ sources: ["/notes"], model: "org/model" }))
+	return { root, baseConfig, localConfig: path.join(root, "munin.config.local.json") }
+}
+
+function setEnv(values) {
+	for (const [name, value] of Object.entries(values)) {
+		if (value === undefined) delete process.env[name]
+		else process.env[name] = value
+	}
+}
+
 test("hideHome replaces the home folder in any case and with either slash", () => {
 	const home = "C:\\Users\\Kari"
 	assert.equal(hideHome("not found in C:\\Users\\Kari\\m", home), "not found in ~\\m")
