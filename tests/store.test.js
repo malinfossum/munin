@@ -40,8 +40,16 @@ test("loadIndex says how to repair a corrupt index", async (t) => {
 	const dir = await mkdtemp(path.join(tmpdir(), "munin-test-"))
 	t.after(() => rm(dir, { recursive: true, force: true }))
 
-	for (const broken of ["", "null", "{}", '{"meta":{}}', '{"chunks":[]}']) {
+	for (const broken of [
+		"",
+		"null",
+		"{}",
+		'{"meta":{}}',
+		'{"chunks":[]}',
+		'{"meta":{},"chunks":[null]}',
+		'{"meta":{},"chunks":[{"hash":"a"}]}',
+	]) {
 		await writeFile(path.join(dir, "index.json"), broken)
-		await assert.rejects(loadIndex(dir), /corrupt — run "munin index"/, `content: ${broken}`)
+		await assert.rejects(loadIndex(dir), /corrupt: run "munin index"/, `content: ${broken}`)
 	}
 })

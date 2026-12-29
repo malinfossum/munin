@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -48,7 +48,7 @@ export async function loadConfig(root = projectRoot) {
 	const base = await readConfigFile(path.join(root, "munin.config.json"))
 	if (!base) throw new Error("munin.config.json not found in the project root")
 	const checkoutLocal = path.join(root, "munin.config.local.json")
-	const isCheckout = existsSync(checkoutLocal)
+	const isCheckout = entryExists(checkoutLocal)
 	const localPath = isCheckout ? checkoutLocal : path.join(userConfigDir(), "munin.config.json")
 	const local = await readConfigFile(localPath)
 	const config = { ...base, ...local }
@@ -96,14 +96,24 @@ async function readConfigFile(filePath) {
 	try {
 		raw = await readFile(filePath, "utf8")
 	} catch (error) {
-		if (error.code === "ENOENT" || error.code === "ENOTDIR") return null
-		throw new Error(`could not read ${path.basename(filePath)} (${error.code})`)
+		const isMissing =
+			error.code === "ENOTDIR" || (error.code === "ENOENT" && !entryExists(filePath))
+		if (isMissing) return null
+		throw new Error(`could not read ${filePath} (${error.code})`)
 	}
-	try {
-		return JSON.parse(raw)
-	} catch {
-		throw new Error(`${path.basename(filePath)} is not valid JSON`)
-	}
+	const config = parseObject(raw)
+	if (!config) throw new Error(`${filePath} is not a valid JSON object`)
+	return config
+}
+
+// Unlike existsSync, this also sees a link whose target is gone.
+function entryExists(filePath) {
+	return lstatSync(filePath, { throwIfNoEntry: false }) !== undefined
+}
+
+function parseObject(raw) {
+	const value = orNull(() => JSON.parse(raw))
+	return typeof value === "object" && !Array.isArray(value) ? value : null
 }
 
 function expandHome(sourcePath) {

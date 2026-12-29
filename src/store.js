@@ -6,7 +6,7 @@ const INDEX_FILE = "index.json"
 // Its own type, because a rebuild repairs a corrupt index but not a locked one.
 export class CorruptIndexError extends Error {
 	constructor() {
-		super('the index file is corrupt — run "munin index" to rebuild it')
+		super('the index file is corrupt: run "munin index" to rebuild it')
 	}
 }
 
@@ -19,8 +19,13 @@ export async function loadIndex(dataDir) {
 		throw new Error(`could not read the index (${error.code})`)
 	}
 	const index = parseOrNull(raw)
-	if (!index?.meta || !Array.isArray(index.chunks)) throw new CorruptIndexError()
+	if (!isIndex(index)) throw new CorruptIndexError()
 	return index
+}
+
+function isIndex(value) {
+	if (!value?.meta || !Array.isArray(value.chunks)) return false
+	return value.chunks.every((chunk) => Array.isArray(chunk?.vector))
 }
 
 function parseOrNull(raw) {
