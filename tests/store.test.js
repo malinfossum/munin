@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -34,4 +34,14 @@ test("saveIndex replaces an existing index and leaves no temp file", async (t) =
 test("loadIndex returns null when no index exists", async () => {
 	const index = await loadIndex(path.join(tmpdir(), "munin-does-not-exist"))
 	assert.equal(index, null)
+})
+
+test("loadIndex says how to repair a corrupt index", async (t) => {
+	const dir = await mkdtemp(path.join(tmpdir(), "munin-test-"))
+	t.after(() => rm(dir, { recursive: true, force: true }))
+
+	for (const broken of ["", "null", "{}", '{"meta":{}}', '{"chunks":[]}']) {
+		await writeFile(path.join(dir, "index.json"), broken)
+		await assert.rejects(loadIndex(dir), /corrupt — run "munin index"/, `content: ${broken}`)
+	}
 })

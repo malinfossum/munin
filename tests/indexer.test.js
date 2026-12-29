@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { buildIndex, findMarkdownFiles } from "../src/indexer.js"
+import { loadIndex } from "../src/store.js"
 
 async function makeTree() {
 	const dir = await mkdtemp(path.join(tmpdir(), "munin-walk-"))
@@ -178,3 +179,50 @@ test("the embedded text leads with the breadcrumb, and a parent rename re-embeds
 	const result = await buildIndex(config, embed)
 	assert.equal(result.embedded, 1)
 })
+
+// Search tells the user to run "munin index" when the index is corrupt, so that
+// command has to get past the broken file.
+for (const [kind, broken] of [
+	["cut off", '{"meta":{"model":"test-model"'],
+	["valid JSON without an index in it", "{}"],
+]) {
+	test(`a corrupt index is rebuilt: ${kind}`, async (t) => {
+		const config = await makeNotesConfig(t)
+		await writeFile(path.join(config.dataDir, "index.json"), broken)
+
+		const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+
+		assert.equal(result.embedded, 1)
+		const index = await loadIndex(config.dataDir)
+		assert.deepEqual(
+			index.chunks.map((chunk) => chunk.file),
+			["notes.md"]
+		)
+	})
+}
+
+// A locked index may be fine, so it is reported before minutes of embedding.
+test("an index that cannot be read stops the build before embedding", async (t) => {
+	const config = await makeNotesConfig(t)
+	// A folder in the file's place fails to read on every platform.
+	await mkdir(path.join(config.dataDir, "index.json"))
+	const embed = t.mock.fn(async (texts) => texts.map(() => [1, 0]))
+
+	await assert.rejects(buildIndex(config, embed), /could not read the index \(EISDIR\)/)
+	assert.equal(embed.mock.callCount(), 0)
+})
+
+async function makeNotesConfig(t) {
+	const dir = await mkdtemp(path.join(tmpdir(), "munin-broken-"))
+	t.after(() => rm(dir, { recursive: true, force: true }))
+	const doc = path.join(dir, "notes.md")
+	await writeFile(doc, "# Notes\nfacts")
+	const dataDir = path.join(dir, "data")
+	await mkdir(dataDir)
+	return {
+		model: "test-model",
+		modelRevision: "main",
+		dataDir,
+		sources: [{ path: doc, weight: 1 }],
+	}
+}

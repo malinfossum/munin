@@ -3,7 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import path from "node:path"
 import { chunkMarkdown } from "./chunker.js"
 import { stripPrivate } from "./scrub.js"
-import { loadIndex, saveIndex } from "./store.js"
+import { CorruptIndexError, loadIndex, saveIndex } from "./store.js"
 
 const EMBED_BATCH = 16
 
@@ -11,7 +11,7 @@ const EMBED_BATCH = 16
 // embeds new or changed chunks (unchanged ones reuse their stored vector),
 // and writes the result to data/index.json. Sources are only ever read.
 export async function buildIndex(config, embed) {
-	const previous = await loadIndex(config.dataDir)
+	const previous = await loadPreviousIndex(config.dataDir)
 	const reusable = new Map()
 	if (
 		previous?.meta.model === config.model &&
@@ -67,6 +67,16 @@ export async function buildIndex(config, embed) {
 	}
 	await saveIndex(config.dataDir, meta, chunks)
 	return { files: fileCount, chunks: chunks.length, embedded: pending.length, skipped }
+}
+
+// The rebuild replaces a corrupt index, so it counts as having none.
+async function loadPreviousIndex(dataDir) {
+	try {
+		return await loadIndex(dataDir)
+	} catch (error) {
+		if (error instanceof CorruptIndexError) return null
+		throw error
+	}
 }
 
 // A source may name one file rather than a folder, and then

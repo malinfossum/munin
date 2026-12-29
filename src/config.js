@@ -88,12 +88,16 @@ export async function loadConfig(root = projectRoot) {
 	return config
 }
 
+// Only a missing file means "no config". Any other failure is reported, because
+// the defaults would index a folder the user did not pick. ENOTDIR is a path
+// that runs through a file, like a home folder set to /dev/null.
 async function readConfigFile(filePath) {
 	let raw
 	try {
 		raw = await readFile(filePath, "utf8")
-	} catch {
-		return null
+	} catch (error) {
+		if (error.code === "ENOENT" || error.code === "ENOTDIR") return null
+		throw new Error(`could not read ${path.basename(filePath)} (${error.code})`)
 	}
 	try {
 		return JSON.parse(raw)
