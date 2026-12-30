@@ -29,8 +29,8 @@ function isIndex(value) {
 	return value.chunks.every((chunk) => isVector(chunk?.vector, size))
 }
 
-// One bad number would turn every score it touches into NaN.
-function isVector(value, size) {
+// One bad number would silently skew every score it touches.
+export function isVector(value, size = value?.length) {
 	return (
 		Array.isArray(value) &&
 		value.length > 0 &&

@@ -3,8 +3,8 @@ import { readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { chunkMarkdown } from "./chunker.js"
 import { stripPrivate } from "./scrub.js"
-import { CorruptIndexError, loadIndex, saveIndex } from "./store.js"
-import { readText } from "./text.js"
+import { CorruptIndexError, isVector, loadIndex, saveIndex } from "./store.js"
+import { hasStrayUtf16, readText } from "./text.js"
 
 const EMBED_BATCH = 16
 
@@ -23,13 +23,19 @@ export async function buildIndex(config, embed) {
 
 	const chunks = []
 	const skipped = []
+	const garbled = []
 	let fileCount = 0
 	for (const source of config.sources) {
 		const found = await findMarkdownFiles(source.path)
 		skipped.push(...found.skipped)
 		for (const filePath of found.files) {
+			const raw = await readText(filePath)
+			if (hasStrayUtf16(raw)) {
+				garbled.push(filePath)
+				continue
+			}
 			fileCount++
-			const text = stripPrivate(await readText(filePath))
+			const text = stripPrivate(raw)
 			const { mtime } = await stat(filePath)
 			const chunkMeta = {
 				file: relativeName(source.path, filePath),
@@ -51,6 +57,10 @@ export async function buildIndex(config, embed) {
 		const batch = pending.slice(i, i + EMBED_BATCH)
 		const vectors = await embed(batch.map(embedText))
 		batch.forEach((chunk, j) => {
+			// Saved, it would make every later load call the index corrupt.
+			if (!isVector(vectors[j])) {
+				throw new Error(`the model returned an unusable vector for ${chunk.file}`)
+			}
 			chunk.vector = vectors[j]
 		})
 	}
@@ -72,6 +82,7 @@ export async function buildIndex(config, embed) {
 		chunks: chunks.length,
 		embedded: pending.length,
 		skipped,
+		garbled,
 		replacedCorrupt,
 	}
 }

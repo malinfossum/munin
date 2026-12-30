@@ -175,6 +175,30 @@ test("a file saved with a byte order mark keeps its heading and its private bloc
 	}
 })
 
+// PowerShell 5.1 does this with >>: the tail is unreadable, and so is its <private>.
+test("a file with UTF-16 inside UTF-8 is left out and reported", async (t) => {
+	const config = await makeNotesConfig(t)
+	const doc = config.sources[0].path
+	const tail = Buffer.from("<private>hidden</private>", "utf16le")
+	await writeFile(doc, Buffer.concat([Buffer.from("# Notes\nfacts\n"), tail]))
+	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	assert.deepEqual(result.garbled, [doc])
+	assert.equal(result.files, 0)
+	assert.deepEqual((await loadIndex(config.dataDir)).chunks, [])
+})
+
+// Saved, the index would be refused on every load, and a rebuild would repeat it.
+test("an unusable vector stops the build and keeps the old index", async (t) => {
+	const config = await makeNotesConfig(t)
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	await writeFile(config.sources[0].path, "# Notes\nnew facts")
+	await assert.rejects(
+		buildIndex(config, async (texts) => texts.map(() => [Number.NaN, 0])),
+		{ message: "the model returned an unusable vector for notes.md" }
+	)
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].text, "facts")
+})
+
 test("the embedded text leads with the breadcrumb, and a parent rename re-embeds", async (t) => {
 	const dir = await mkdtemp(path.join(tmpdir(), "munin-crumb-"))
 	t.after(() => rm(dir, { recursive: true, force: true }))

@@ -82,6 +82,17 @@ test("runImport reports a missing source as a friendly error", async (t) => {
 	await assert.rejects(runImport(config), /import source not found or unreadable/)
 })
 
+test("a transcript saved with a byte order mark is imported", async (t) => {
+	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
+	t.after(() => rm(tmp, { recursive: true, force: true }))
+	const text = `\uFEFF${userLine("a fact")}`
+	await writeFile(path.join(tmp, "a.jsonl"), text)
+	await writeFile(path.join(tmp, "b.jsonl"), text, "utf16le")
+	const importedDir = path.join(tmp, "imported")
+	const stats = await runImport({ importSources: [{ path: tmp }], importedDir })
+	assert.equal(stats.written, 2)
+})
+
 test("the same relative path in two sources produces two outputs", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
 	t.after(() => rm(tmp, { recursive: true, force: true }))

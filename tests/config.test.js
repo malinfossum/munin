@@ -297,6 +297,21 @@ test("a config folder behind a broken link is an error, not a missing config", a
 	await assert.rejects(loadConfig(root), { message: `could not read ${config} (ENOENT)` })
 })
 
+// Indexing without it would drop every imported session from the index.
+test("an imported folder behind a broken link is an error", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	await writeFile(localConfig, "{}")
+	await mkdir(path.join(root, "data"))
+	const imported = path.join(root, "data", "imported")
+	try {
+		await symlink(path.join(root, "gone"), imported, "junction")
+	} catch {
+		t.skip("cannot create links in this environment")
+		return
+	}
+	await assert.rejects(loadConfig(root), { message: `${imported} is behind a broken link` })
+})
+
 test("a config that is not a JSON object is an error", async (t) => {
 	const { root, localConfig } = await makeCheckout(t)
 	for (const content of ["null", "false", '["~/mine"]', '"~/mine"', "{"]) {

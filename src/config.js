@@ -82,6 +82,9 @@ export async function loadConfig(root = projectRoot) {
 	config.contextIncludeImported = config.contextIncludeImported === true
 	config.dataDir = isCheckout ? path.join(root, "data") : userDataDir()
 	config.importedDir = path.join(config.dataDir, "imported")
+	if (isBehindBrokenLink(config.importedDir)) {
+		throw new Error(`${config.importedDir} is behind a broken link`)
+	}
 	if (existsSync(config.importedDir)) {
 		config.sources.push({ path: config.importedDir, weight: config.importedWeight, imported: true })
 	}
@@ -111,9 +114,9 @@ function entryExists(filePath) {
 	return lstatSync(filePath, { throwIfNoEntry: false }) !== undefined
 }
 
-// The link can be the file itself or any folder above it.
-function isBehindBrokenLink(filePath) {
-	let nearest = filePath
+// The link can be the path itself or any folder above it.
+function isBehindBrokenLink(target) {
+	let nearest = target
 	while (!entryExists(nearest) && nearest !== path.dirname(nearest)) nearest = path.dirname(nearest)
 	return entryExists(nearest) && !existsSync(nearest)
 }
