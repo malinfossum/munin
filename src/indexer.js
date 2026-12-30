@@ -29,7 +29,7 @@ export async function buildIndex(config, embed) {
 		const found = await findMarkdownFiles(source.path)
 		skipped.push(...found.skipped)
 		for (const filePath of found.files) {
-			const raw = await readTextOrNull(filePath, { dropNuls: source.imported === true })
+			const raw = await readTextOrNull(filePath)
 			if (raw === null) {
 				notUtf8.push(filePath)
 				continue
@@ -101,9 +101,9 @@ async function fillVectors(chunks, reusable, embed) {
 	return pending.length
 }
 
-async function readTextOrNull(filePath, options) {
+async function readTextOrNull(filePath) {
 	try {
-		return await readText(filePath, options)
+		return await readText(filePath)
 	} catch (error) {
 		if (error instanceof NotUtf8Error) return null
 		throw error

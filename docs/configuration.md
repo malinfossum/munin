@@ -28,7 +28,7 @@ In a git checkout, create `munin.config.local.json` next to the committed `munin
 - **Weight:** a source with a lower weight ranks below your curated memory. A changed weight takes effect after the next `munin index`.
 - **Single files:** an entry may name one `.md` file, which is how you index a project's own docs without pulling in the rest of its repo. Pointing a source at a repo root would sweep up build output, `node_modules` and any imported transcripts under it.
 - **Links:** a source folder that is itself a link is followed. Links found inside one are not.
-- **Encoding:** files must be UTF-8. `munin index` names any other file in a warning and leaves it out. In Windows PowerShell 5.1, `>` and `>>` write UTF-16, and `>>` onto a UTF-8 file mixes the two: retype the added part, then save as UTF-8.
+- **Encoding:** files must be UTF-8 without NUL characters. `munin index` names any other file in a warning and leaves it out. In Windows PowerShell 5.1, `>` and `>>` write UTF-16, and `>>` onto a UTF-8 file mixes the two: retype the added part, then save as UTF-8. For an imported session, run `munin import` again.
 
 ## Search options
 

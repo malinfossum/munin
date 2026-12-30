@@ -187,17 +187,6 @@ test("a file that is not all UTF-8 is left out and reported", async (t) => {
 	}
 })
 
-// An older Munin wrote these when a transcript held pasted UTF-16.
-test("an imported file with NULs in it is indexed without them", async (t) => {
-	const config = await makeNotesConfig(t)
-	config.sources[0].imported = true
-	const spaced = [..."<private>secret</private>hello"].join("\0")
-	await writeFile(config.sources[0].path, `# Session\n${spaced}`)
-	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
-	assert.deepEqual(result.notUtf8, [])
-	assert.equal((await loadIndex(config.dataDir)).chunks[0].text, "hello")
-})
-
 test("a changed vector size is noticed when no note has changed", async (t) => {
 	const config = await makeNotesConfig(t)
 	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
