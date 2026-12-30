@@ -33,6 +33,9 @@ async function runIndex() {
 	console.log("Loading embedding model (first run downloads it, ~90 MB)…")
 	const embed = await createEmbedder(config)
 	const stats = await buildIndex(config, embed)
+	if (stats.replacedCorrupt) {
+		console.warn("warning: the old index was corrupt, so it was rebuilt from scratch")
+	}
 	for (const skippedPath of stats.skipped) {
 		console.warn(`warning: skipped link (not followed): ${hideHome(skippedPath)}`)
 	}

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { readText } from "./text.js"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -94,14 +94,14 @@ export async function loadConfig(root = projectRoot) {
 async function readConfigFile(filePath) {
 	let raw
 	try {
-		raw = await readFile(filePath, "utf8")
+		raw = await readText(filePath)
 	} catch (error) {
 		const isMissing =
-			error.code === "ENOTDIR" || (error.code === "ENOENT" && !entryExists(filePath))
+			error.code === "ENOTDIR" || (error.code === "ENOENT" && !isBehindBrokenLink(filePath))
 		if (isMissing) return null
 		throw new Error(`could not read ${filePath} (${error.code})`)
 	}
-	const config = parseObject(raw.replace(/^\uFEFF/, ""))
+	const config = parseObject(raw)
 	if (!config) throw new Error(`${filePath} is not a valid JSON object`)
 	return config
 }
@@ -109,6 +109,13 @@ async function readConfigFile(filePath) {
 // Unlike existsSync, this also sees a link whose target is gone.
 function entryExists(filePath) {
 	return lstatSync(filePath, { throwIfNoEntry: false }) !== undefined
+}
+
+// The link can be the file itself or any folder above it.
+function isBehindBrokenLink(filePath) {
+	let nearest = filePath
+	while (!entryExists(nearest) && nearest !== path.dirname(nearest)) nearest = path.dirname(nearest)
+	return entryExists(nearest) && !existsSync(nearest)
 }
 
 function parseObject(raw) {

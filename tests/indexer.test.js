@@ -22,7 +22,7 @@ test("finds markdown recursively, ignores dotfiles and non-markdown", async (t) 
 
 	const { files, skipped } = await findMarkdownFiles(dir)
 	assert.deepEqual(files.map((file) => path.relative(dir, file)).sort(), [
-		"sub" + path.sep + "nested.md",
+		path.join("sub", "nested.md"),
 		"top.md",
 	])
 	assert.deepEqual(skipped, [])
@@ -156,6 +156,25 @@ test("private blocks in curated files are never indexed", async (t) => {
 	assert.ok(raw.includes("public fact") && raw.includes("another fact"))
 })
 
+// The mark would hide the first heading, and UTF-16 would also hide <private>.
+test("a file saved with a byte order mark keeps its heading and its private blocks", async (t) => {
+	const config = await makeNotesConfig(t)
+	const text = "\uFEFF# Atlas\npublic fact\n<private>\nhidden fact\n</private>"
+	for (const [encoding, bytes] of [
+		["UTF-8", Buffer.from(text)],
+		["UTF-16 LE", Buffer.from(text, "utf16le")],
+	]) {
+		await writeFile(config.sources[0].path, bytes)
+		await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+		const { chunks } = await loadIndex(config.dataDir)
+		assert.deepEqual(
+			chunks.map((chunk) => [chunk.heading, chunk.text]),
+			[["Atlas", "public fact"]],
+			encoding
+		)
+	}
+})
+
 test("the embedded text leads with the breadcrumb, and a parent rename re-embeds", async (t) => {
 	const dir = await mkdtemp(path.join(tmpdir(), "munin-crumb-"))
 	t.after(() => rm(dir, { recursive: true, force: true }))
@@ -193,6 +212,7 @@ for (const [kind, broken] of [
 		const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
 
 		assert.equal(result.embedded, 1)
+		assert.equal(result.replacedCorrupt, true)
 		const index = await loadIndex(config.dataDir)
 		assert.deepEqual(
 			index.chunks.map((chunk) => chunk.file),

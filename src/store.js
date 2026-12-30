@@ -25,7 +25,18 @@ export async function loadIndex(dataDir) {
 
 function isIndex(value) {
 	if (!value?.meta || !Array.isArray(value.chunks)) return false
-	return value.chunks.every((chunk) => Array.isArray(chunk?.vector))
+	const size = value.chunks[0]?.vector?.length
+	return value.chunks.every((chunk) => isVector(chunk?.vector, size))
+}
+
+// One bad number would turn every score it touches into NaN.
+function isVector(value, size) {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.length === size &&
+		value.every(Number.isFinite)
+	)
 }
 
 function parseOrNull(raw) {

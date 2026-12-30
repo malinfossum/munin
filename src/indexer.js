@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { chunkMarkdown } from "./chunker.js"
 import { stripPrivate } from "./scrub.js"
 import { CorruptIndexError, loadIndex, saveIndex } from "./store.js"
+import { readText } from "./text.js"
 
 const EMBED_BATCH = 16
 
@@ -11,7 +12,7 @@ const EMBED_BATCH = 16
 // embeds new or changed chunks (unchanged ones reuse their stored vector),
 // and writes the result to data/index.json. Sources are only ever read.
 export async function buildIndex(config, embed) {
-	const previous = await loadPreviousIndex(config.dataDir)
+	const { previous, replacedCorrupt } = await loadPreviousIndex(config.dataDir)
 	const reusable = new Map()
 	if (
 		previous?.meta.model === config.model &&
@@ -28,7 +29,7 @@ export async function buildIndex(config, embed) {
 		skipped.push(...found.skipped)
 		for (const filePath of found.files) {
 			fileCount++
-			const text = stripPrivate(await readFile(filePath, "utf8"))
+			const text = stripPrivate(await readText(filePath))
 			const { mtime } = await stat(filePath)
 			const chunkMeta = {
 				file: relativeName(source.path, filePath),
@@ -66,15 +67,21 @@ export async function buildIndex(config, embed) {
 		chunks: chunks.length,
 	}
 	await saveIndex(config.dataDir, meta, chunks)
-	return { files: fileCount, chunks: chunks.length, embedded: pending.length, skipped }
+	return {
+		files: fileCount,
+		chunks: chunks.length,
+		embedded: pending.length,
+		skipped,
+		replacedCorrupt,
+	}
 }
 
 // The rebuild replaces a corrupt index, so it counts as having none.
 async function loadPreviousIndex(dataDir) {
 	try {
-		return await loadIndex(dataDir)
+		return { previous: await loadIndex(dataDir), replacedCorrupt: false }
 	} catch (error) {
-		if (error instanceof CorruptIndexError) return null
+		if (error instanceof CorruptIndexError) return { previous: null, replacedCorrupt: true }
 		throw error
 	}
 }

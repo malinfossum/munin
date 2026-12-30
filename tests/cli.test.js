@@ -70,6 +70,16 @@ test("a skipped link shows the home folder as ~", async (t) => {
 	assert.ok(!stderr.includes(home.home))
 })
 
+test("index says so when it replaces a corrupt index", async (t) => {
+	const home = await makeHome(t, {})
+	const first = await munin(home, "index")
+	assert.equal(first.stderr, "")
+	await writeFile(path.join(home.app, "data", "index.json"), "{")
+	const { code, stderr } = await munin(home, "index")
+	assert.equal(code, 0)
+	assert.match(stderr, /the old index was corrupt, so it was rebuilt from scratch/)
+})
+
 test("an installed copy runs without a home folder", async (t) => {
 	const home = await makeHome(t, {})
 	const noHome = path.join(home.home, "no-home.mjs")

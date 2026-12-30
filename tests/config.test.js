@@ -279,6 +279,24 @@ test("a config behind a broken link is an error, not a missing config", async (t
 	await assert.rejects(loadConfig(root), { message: `could not read ${localConfig} (ENOENT)` })
 })
 
+// The user's own config is there, only out of reach.
+test("a config folder behind a broken link is an error, not a missing config", async (t) => {
+	const { root } = await makeCheckout(t)
+	const { APPDATA, XDG_CONFIG_HOME } = process.env
+	t.after(() => setEnv({ APPDATA, XDG_CONFIG_HOME }))
+	const configHome = path.join(root, "home")
+	await mkdir(configHome)
+	try {
+		await symlink(path.join(root, "gone"), path.join(configHome, "munin"), "junction")
+	} catch {
+		t.skip("cannot create links in this environment")
+		return
+	}
+	setEnv({ APPDATA: configHome, XDG_CONFIG_HOME: configHome })
+	const config = path.join(configHome, "munin", "munin.config.json")
+	await assert.rejects(loadConfig(root), { message: `could not read ${config} (ENOENT)` })
+})
+
 test("a config that is not a JSON object is an error", async (t) => {
 	const { root, localConfig } = await makeCheckout(t)
 	for (const content of ["null", "false", '["~/mine"]', '"~/mine"', "{"]) {
@@ -291,11 +309,18 @@ test("a config that is not a JSON object is an error", async (t) => {
 	}
 })
 
-// Windows PowerShell 5.1 puts a byte order mark first when it saves as UTF-8.
+// Windows PowerShell 5.1 saves like this: UTF-16 with >, UTF-8 with a mark on request.
 test("a config saved with a byte order mark is read", async (t) => {
 	const { root, localConfig } = await makeCheckout(t)
-	await writeFile(localConfig, '\uFEFF{"sources": ["/mine"]}')
-	assert.equal((await loadConfig(root)).sources[0].path, "/mine")
+	const text = '\uFEFF{"sources": ["/blåbær"]}'
+	for (const [encoding, bytes] of [
+		["UTF-8", Buffer.from(text)],
+		["UTF-16 LE", Buffer.from(text, "utf16le")],
+		["UTF-16 BE", Buffer.from(text, "utf16le").swap16()],
+	]) {
+		await writeFile(localConfig, bytes)
+		assert.equal((await loadConfig(root)).sources[0].path, "/blåbær", encoding)
+	}
 })
 
 // Containers can set the home folder to /dev/null, and no path under a file exists.
