@@ -14,9 +14,20 @@ munin import
 munin index
 ```
 
-The text lands in `imported/` in your data folder (`data/imported/` in a checkout). Re-runs are incremental, and the import ledger is written only after a fully successful run.
+The text lands in `imported/` in your data folder (`data/imported/` in a checkout). Re-runs are incremental: unchanged sessions are skipped. After a run with a failure, the next one converts every new or changed session again.
 
 Imported files are named after the project's path, which can hold your username. Search results show that part of the name as `~`, also with `--json`. The file on disk keeps its full name.
+
+## Removing imported text
+
+- **Mark it private:** put the text in `<private>` tags in the transcript, or remove it there. The next `munin import` writes the session again without it. When no text is left, it deletes the imported file.
+- **Delete the file:** a file you delete from `imported/` stays deleted until its transcript changes or moves. To keep the session out for good, mark it private too.
+
+Then run `munin index`. Until then, the old text stays searchable.
+
+`munin import` keeps the file and names it in a warning when the transcript is empty or damaged, or when an import from Munin 0.8.2 or older could belong to more than one session. Delete the file yourself if it should be gone. A file whose transcript no longer exists is kept without a warning.
+
+If you have changed the order of `importSources`, a session that is written again can get a new file name. Its old file then stays until all its text is private, so delete it yourself if only part of the text should go.
 
 ## What is imported
 
