@@ -82,31 +82,13 @@ test("runImport reports a missing source as a friendly error", async (t) => {
 	await assert.rejects(runImport(config), /import source not found or unreadable/)
 })
 
-// NULs between the letters hid secrets from an older Munin.
-test("sessions imported by an older version are imported again", async (t) => {
-	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
-	t.after(() => rm(tmp, { recursive: true, force: true }))
-	const spaced = [..."password=hunter2fake"].join("\0")
-	await writeFile(path.join(tmp, "a.jsonl"), userLine(spaced))
-	const importedDir = path.join(tmp, "imported")
-	const config = { importSources: [{ path: tmp }], importedDir }
-	await runImport(config)
-	assert.equal((await runImport(config)).unchanged, 1)
-
-	const ledger = path.join(importedDir, ".sentinel.json")
-	const { version, ...older } = JSON.parse(await readFile(ledger, "utf8"))
-	assert.equal(version, 2)
-	await writeFile(ledger, JSON.stringify(older))
-	assert.equal((await runImport(config)).written, 1)
-	const text = await readFile(path.join(importedDir, "a.jsonl.md"), "utf8")
-	assert.ok(!text.includes("hunter2fake") && !text.includes("\0"))
-})
-
 // Pasted UTF-16 output, which the index would take for a wrong encoding.
 test("NUL characters are dropped from imported text", () => {
 	const spaced = [..."<private>secret</private>hello"].join("\0")
 	const markdown = transcriptToMarkdown(userLine(spaced), { name: "a" })
 	assert.ok(markdown.endsWith("**User:** hello\n"))
+	const password = [..."password=hunter2fake"].join("\0")
+	assert.ok(!transcriptToMarkdown(userLine(password), { name: "a" }).includes("hunter2fake"))
 })
 
 test("the same relative path in two sources produces two outputs", async (t) => {

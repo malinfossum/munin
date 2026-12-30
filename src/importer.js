@@ -3,8 +3,6 @@ import path from "node:path"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
 const SENTINEL = ".sentinel.json"
-// Raised when the conversion gets safer, so every session is converted again.
-const LEDGER_VERSION = 2
 
 // Proactive-recall injections land in transcripts; importing them back would
 // let injected chunks boost their own future ranking (spec M5: no
@@ -112,11 +110,7 @@ export async function runImport(config) {
 	if (stats.failed.length === 0) {
 		await writeFile(
 			`${sentinelPath}.tmp`,
-			JSON.stringify(
-				{ version: LEDGER_VERSION, importedAt: new Date().toISOString(), files },
-				null,
-				"\t"
-			),
+			JSON.stringify({ importedAt: new Date().toISOString(), files }, null, "\t"),
 			"utf8"
 		)
 		await rename(`${sentinelPath}.tmp`, sentinelPath)
@@ -142,8 +136,7 @@ async function findTranscripts(dir) {
 
 async function readSentinel(sentinelPath) {
 	try {
-		const ledger = JSON.parse(await readFile(sentinelPath, "utf8"))
-		return ledger.version === LEDGER_VERSION ? (ledger.files ?? {}) : {}
+		return JSON.parse(await readFile(sentinelPath, "utf8")).files ?? {}
 	} catch {
 		return {}
 	}
