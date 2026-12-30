@@ -29,7 +29,7 @@ export async function buildIndex(config, embed) {
 		const found = await findMarkdownFiles(source.path)
 		skipped.push(...found.skipped)
 		for (const filePath of found.files) {
-			const raw = await readTextOrNull(filePath)
+			const raw = await readTextOrNull(filePath, { dropNuls: source.imported === true })
 			if (raw === null) {
 				notUtf8.push(filePath)
 				continue
@@ -54,9 +54,11 @@ export async function buildIndex(config, embed) {
 
 	let embedded = await fillVectors(chunks, reusable, embed)
 	// An unpinned model can change its vector size under the same name, and
-	// vectors of two sizes can't be compared.
-	const size = chunks[0]?.vector.length
-	if (chunks.some((chunk) => chunk.vector.length !== size)) {
+	// vectors of two sizes can't be compared. With nothing new to embed, one chunk
+	// is embedded to see the size.
+	const isAllReused = embedded === 0 && chunks.length > 0
+	const [current] = isAllReused ? await embed([embedText(chunks[0])]) : [chunks[0]?.vector]
+	if (chunks.some((chunk) => chunk.vector.length !== current?.length)) {
 		embedded = await fillVectors(chunks, new Map(), embed)
 	}
 
@@ -99,9 +101,9 @@ async function fillVectors(chunks, reusable, embed) {
 	return pending.length
 }
 
-async function readTextOrNull(filePath) {
+async function readTextOrNull(filePath, options) {
 	try {
-		return await readText(filePath)
+		return await readText(filePath, options)
 	} catch (error) {
 		if (error instanceof NotUtf8Error) return null
 		throw error

@@ -177,6 +177,7 @@ test("a file that is not all UTF-8 is left out and reported", async (t) => {
 		["UTF-16 after UTF-8", Buffer.concat([Buffer.from(text), utf16])],
 		["UTF-8 after UTF-16", Buffer.concat([mark, utf16, Buffer.from(text)])],
 		["ANSI", Buffer.from("# Blåbær", "latin1")],
+		["Cyrillic UTF-16 without a mark", Buffer.from("# Заметки мои\nпривет\n", "utf16le")],
 	]) {
 		await writeFile(doc, bytes)
 		const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
@@ -184,6 +185,25 @@ test("a file that is not all UTF-8 is left out and reported", async (t) => {
 		assert.equal(result.files, 0, kind)
 		assert.deepEqual((await loadIndex(config.dataDir)).chunks, [], kind)
 	}
+})
+
+// An older Munin wrote these when a transcript held pasted UTF-16.
+test("an imported file with NULs in it is indexed without them", async (t) => {
+	const config = await makeNotesConfig(t)
+	config.sources[0].imported = true
+	const spaced = [..."<private>secret</private>hello"].join("\0")
+	await writeFile(config.sources[0].path, `# Session\n${spaced}`)
+	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	assert.deepEqual(result.notUtf8, [])
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].text, "hello")
+})
+
+test("a changed vector size is noticed when no note has changed", async (t) => {
+	const config = await makeNotesConfig(t)
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0, 0]))
+	assert.equal(result.embedded, 1)
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].vector.length, 3)
 })
 
 // An unpinned hub model can change under the same name.

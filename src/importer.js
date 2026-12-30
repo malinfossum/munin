@@ -1,7 +1,6 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
-import { readText } from "./text.js"
 
 const SENTINEL = ".sentinel.json"
 
@@ -87,7 +86,7 @@ export async function runImport(config) {
 					stats.unchanged++
 					continue
 				}
-				const markdown = transcriptToMarkdown(await readText(filePath, { allowBadBytes: true }), {
+				const markdown = transcriptToMarkdown(await readFile(filePath, "utf8"), {
 					name: path.basename(filePath, ".jsonl").slice(0, 8),
 				})
 				if (!markdown) {

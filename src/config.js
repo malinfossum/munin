@@ -82,9 +82,6 @@ export async function loadConfig(root = projectRoot) {
 	config.contextIncludeImported = config.contextIncludeImported === true
 	config.dataDir = isCheckout ? path.join(root, "data") : userDataDir()
 	config.importedDir = path.join(config.dataDir, "imported")
-	if (isBehindBrokenLink(config.importedDir)) {
-		throw new Error(`${config.importedDir} is behind a broken link`)
-	}
 	if (existsSync(config.importedDir)) {
 		config.sources.push({ path: config.importedDir, weight: config.importedWeight, imported: true })
 	}
