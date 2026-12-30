@@ -35,7 +35,9 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 		}
 		if (entry.type !== "user" && entry.type !== "assistant") continue
 		if (entry.isSidechain === true || entry.isMeta === true) continue
-		const text = stripPrivate(stripInjectedBlocks(extractText(entry.message?.content))).trim()
+		// Without the NULs of pasted UTF-16, so tags and secrets are recognized.
+		const content = extractText(entry.message?.content).replaceAll("\0", "")
+		const text = stripPrivate(stripInjectedBlocks(content)).trim()
 		if (!text) continue
 		const date = String(entry.timestamp ?? "").slice(0, 10) || null
 		if (sessionDate === null && date) sessionDate = date

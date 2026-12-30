@@ -82,6 +82,15 @@ test("runImport reports a missing source as a friendly error", async (t) => {
 	await assert.rejects(runImport(config), /import source not found or unreadable/)
 })
 
+// Pasted UTF-16 output, which the index would take for a wrong encoding.
+test("NUL characters are dropped from imported text", () => {
+	const spaced = [..."<private>secret</private>hello"].join("\0")
+	const markdown = transcriptToMarkdown(userLine(spaced), { name: "a" })
+	assert.ok(markdown.endsWith("**User:** hello\n"))
+	const password = [..."password=hunter2fake"].join("\0")
+	assert.ok(!transcriptToMarkdown(userLine(password), { name: "a" }).includes("hunter2fake"))
+})
+
 test("the same relative path in two sources produces two outputs", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
 	t.after(() => rm(tmp, { recursive: true, force: true }))

@@ -279,6 +279,24 @@ test("a config behind a broken link is an error, not a missing config", async (t
 	await assert.rejects(loadConfig(root), { message: `could not read ${localConfig} (ENOENT)` })
 })
 
+// The user's own config is there, only out of reach.
+test("a config folder behind a broken link is an error, not a missing config", async (t) => {
+	const { root } = await makeCheckout(t)
+	const { APPDATA, XDG_CONFIG_HOME } = process.env
+	t.after(() => setEnv({ APPDATA, XDG_CONFIG_HOME }))
+	const configHome = path.join(root, "home")
+	await mkdir(configHome)
+	try {
+		await symlink(path.join(root, "gone"), path.join(configHome, "munin"), "junction")
+	} catch {
+		t.skip("cannot create links in this environment")
+		return
+	}
+	setEnv({ APPDATA: configHome, XDG_CONFIG_HOME: configHome })
+	const config = path.join(configHome, "munin", "munin.config.json")
+	await assert.rejects(loadConfig(root), { message: `could not read ${config} (ENOENT)` })
+})
+
 test("a config that is not a JSON object is an error", async (t) => {
 	const { root, localConfig } = await makeCheckout(t)
 	for (const content of ["null", "false", '["~/mine"]', '"~/mine"', "{"]) {
@@ -296,6 +314,20 @@ test("a config saved with a byte order mark is read", async (t) => {
 	const { root, localConfig } = await makeCheckout(t)
 	await writeFile(localConfig, '\uFEFF{"sources": ["/mine"]}')
 	assert.equal((await loadConfig(root)).sources[0].path, "/mine")
+})
+
+// Windows PowerShell 5.1 saves as UTF-16 with >, and as ANSI with Set-Content.
+test("a config in another encoding is an error that says so", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	const text = '{"sources": ["/blåbær"]}'
+	for (const encoding of ["utf16le", "latin1"]) {
+		await writeFile(localConfig, Buffer.from(text, encoding))
+		await assert.rejects(
+			loadConfig(root),
+			{ message: `${localConfig} is not saved as UTF-8` },
+			encoding
+		)
+	}
 })
 
 // Containers can set the home folder to /dev/null, and no path under a file exists.

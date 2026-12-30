@@ -48,6 +48,10 @@ test("loadIndex says how to repair a corrupt index", async (t) => {
 		'{"chunks":[]}',
 		'{"meta":{},"chunks":[null]}',
 		'{"meta":{},"chunks":[{"hash":"a"}]}',
+		'{"meta":{},"chunks":[{"vector":[]}]}',
+		'{"meta":{},"chunks":[{"vector":[1,null]}]}',
+		'{"meta":{},"chunks":[{"vector":[1,"0"]}]}',
+		'{"meta":{},"chunks":[{"vector":[1,0]},{"vector":[1]}]}',
 	]) {
 		await writeFile(path.join(dir, "index.json"), broken)
 		await assert.rejects(loadIndex(dir), /corrupt: run "munin index"/, `content: ${broken}`)

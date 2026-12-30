@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { chunkMarkdown } from "./chunker.js"
 import { stripPrivate } from "./scrub.js"
-import { CorruptIndexError, loadIndex, saveIndex } from "./store.js"
+import { CorruptIndexError, isVector, loadIndex, saveIndex } from "./store.js"
+import { NotUtf8Error, readText } from "./text.js"
 
 const EMBED_BATCH = 16
 
@@ -11,7 +12,7 @@ const EMBED_BATCH = 16
 // embeds new or changed chunks (unchanged ones reuse their stored vector),
 // and writes the result to data/index.json. Sources are only ever read.
 export async function buildIndex(config, embed) {
-	const previous = await loadPreviousIndex(config.dataDir)
+	const { previous, replacedCorrupt } = await loadPreviousIndex(config.dataDir)
 	const reusable = new Map()
 	if (
 		previous?.meta.model === config.model &&
@@ -22,13 +23,19 @@ export async function buildIndex(config, embed) {
 
 	const chunks = []
 	const skipped = []
+	const notUtf8 = []
 	let fileCount = 0
 	for (const source of config.sources) {
 		const found = await findMarkdownFiles(source.path)
 		skipped.push(...found.skipped)
 		for (const filePath of found.files) {
+			const raw = await readTextOrNull(filePath)
+			if (raw === null) {
+				notUtf8.push(filePath)
+				continue
+			}
 			fileCount++
-			const text = stripPrivate(await readFile(filePath, "utf8"))
+			const text = stripPrivate(raw)
 			const { mtime } = await stat(filePath)
 			const chunkMeta = {
 				file: relativeName(source.path, filePath),
@@ -45,16 +52,14 @@ export async function buildIndex(config, embed) {
 		}
 	}
 
-	const pending = chunks.filter((chunk) => !reusable.has(chunk.hash))
-	for (let i = 0; i < pending.length; i += EMBED_BATCH) {
-		const batch = pending.slice(i, i + EMBED_BATCH)
-		const vectors = await embed(batch.map(embedText))
-		batch.forEach((chunk, j) => {
-			chunk.vector = vectors[j]
-		})
-	}
-	for (const chunk of chunks) {
-		if (!chunk.vector) chunk.vector = reusable.get(chunk.hash)
+	let embedded = await fillVectors(chunks, reusable, embed)
+	// An unpinned model can change its vector size under the same name, and
+	// vectors of two sizes can't be compared. With nothing new to embed, one chunk
+	// is embedded to see the size.
+	const isAllReused = embedded === 0 && chunks.length > 0
+	const [current] = isAllReused ? await embed([embedText(chunks[0])]) : [chunks[0]?.vector]
+	if (chunks.some((chunk) => chunk.vector.length !== current?.length)) {
+		embedded = await fillVectors(chunks, new Map(), embed)
 	}
 
 	const meta = {
@@ -66,15 +71,51 @@ export async function buildIndex(config, embed) {
 		chunks: chunks.length,
 	}
 	await saveIndex(config.dataDir, meta, chunks)
-	return { files: fileCount, chunks: chunks.length, embedded: pending.length, skipped }
+	return {
+		files: fileCount,
+		chunks: chunks.length,
+		embedded,
+		skipped,
+		notUtf8,
+		replacedCorrupt,
+	}
+}
+
+// Reuses the stored vectors that still fit and returns how many were embedded.
+async function fillVectors(chunks, reusable, embed) {
+	for (const chunk of chunks) chunk.vector = reusable.get(chunk.hash)
+	const pending = chunks.filter((chunk) => !chunk.vector)
+	let size
+	for (let i = 0; i < pending.length; i += EMBED_BATCH) {
+		const batch = pending.slice(i, i + EMBED_BATCH)
+		const vectors = await embed(batch.map(embedText))
+		size ??= vectors[0]?.length
+		batch.forEach((chunk, j) => {
+			// Saved, it would make every later load call the index corrupt.
+			if (!isVector(vectors[j], size)) {
+				throw new Error(`the model returned an unusable vector for ${chunk.file}`)
+			}
+			chunk.vector = vectors[j]
+		})
+	}
+	return pending.length
+}
+
+async function readTextOrNull(filePath) {
+	try {
+		return await readText(filePath)
+	} catch (error) {
+		if (error instanceof NotUtf8Error) return null
+		throw error
+	}
 }
 
 // The rebuild replaces a corrupt index, so it counts as having none.
 async function loadPreviousIndex(dataDir) {
 	try {
-		return await loadIndex(dataDir)
+		return { previous: await loadIndex(dataDir), replacedCorrupt: false }
 	} catch (error) {
-		if (error instanceof CorruptIndexError) return null
+		if (error instanceof CorruptIndexError) return { previous: null, replacedCorrupt: true }
 		throw error
 	}
 }

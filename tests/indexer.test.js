@@ -22,7 +22,7 @@ test("finds markdown recursively, ignores dotfiles and non-markdown", async (t) 
 
 	const { files, skipped } = await findMarkdownFiles(dir)
 	assert.deepEqual(files.map((file) => path.relative(dir, file)).sort(), [
-		"sub" + path.sep + "nested.md",
+		path.join("sub", "nested.md"),
 		"top.md",
 	])
 	assert.deepEqual(skipped, [])
@@ -156,6 +156,69 @@ test("private blocks in curated files are never indexed", async (t) => {
 	assert.ok(raw.includes("public fact") && raw.includes("another fact"))
 })
 
+// Windows PowerShell 5.1 can add the mark, and it would hide the first heading.
+test("a file saved with a byte order mark keeps its first heading", async (t) => {
+	const config = await makeNotesConfig(t)
+	await writeFile(config.sources[0].path, "\uFEFF# Atlas\nfacts")
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].heading, "Atlas")
+})
+
+// Read as UTF-8, or as UTF-16, some part of these would hide its <private> tag.
+test("a file that is not all UTF-8 is left out and reported", async (t) => {
+	const config = await makeNotesConfig(t)
+	const doc = config.sources[0].path
+	const text = "# Notes\n<private>hidden</private>\n"
+	const utf16 = Buffer.from(text, "utf16le")
+	const mark = Buffer.from([0xff, 0xfe])
+	for (const [kind, bytes] of [
+		["UTF-16 with a mark", Buffer.concat([mark, utf16])],
+		["UTF-16 without a mark", utf16],
+		["UTF-16 after UTF-8", Buffer.concat([Buffer.from(text), utf16])],
+		["UTF-8 after UTF-16", Buffer.concat([mark, utf16, Buffer.from(text)])],
+		["ANSI", Buffer.from("# Blåbær", "latin1")],
+		["Cyrillic UTF-16 without a mark", Buffer.from("# Заметки мои\nпривет\n", "utf16le")],
+	]) {
+		await writeFile(doc, bytes)
+		const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+		assert.deepEqual(result.notUtf8, [doc], kind)
+		assert.equal(result.files, 0, kind)
+		assert.deepEqual((await loadIndex(config.dataDir)).chunks, [], kind)
+	}
+})
+
+test("a changed vector size is noticed when no note has changed", async (t) => {
+	const config = await makeNotesConfig(t)
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0, 0]))
+	assert.equal(result.embedded, 1)
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].vector.length, 3)
+})
+
+// An unpinned hub model can change under the same name.
+test("everything is embedded again when the vector size changes", async (t) => {
+	const config = await makeNotesConfig(t)
+	const doc = config.sources[0].path
+	await writeFile(doc, "# Notes\n## A\nfacts")
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	await writeFile(doc, "# Notes\n## A\nfacts\n## B\nmore")
+	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0, 0]))
+	assert.equal(result.embedded, 2)
+	assert.equal((await loadIndex(config.dataDir)).chunks.length, 2)
+})
+
+// Saved, the index would be refused on every load, and a rebuild would repeat it.
+test("an unusable vector stops the build and keeps the old index", async (t) => {
+	const config = await makeNotesConfig(t)
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	await writeFile(config.sources[0].path, "# Notes\nnew facts")
+	await assert.rejects(
+		buildIndex(config, async (texts) => texts.map(() => [Number.NaN, 0])),
+		{ message: "the model returned an unusable vector for notes.md" }
+	)
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].text, "facts")
+})
+
 test("the embedded text leads with the breadcrumb, and a parent rename re-embeds", async (t) => {
 	const dir = await mkdtemp(path.join(tmpdir(), "munin-crumb-"))
 	t.after(() => rm(dir, { recursive: true, force: true }))
@@ -193,6 +256,7 @@ for (const [kind, broken] of [
 		const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
 
 		assert.equal(result.embedded, 1)
+		assert.equal(result.replacedCorrupt, true)
 		const index = await loadIndex(config.dataDir)
 		assert.deepEqual(
 			index.chunks.map((chunk) => chunk.file),

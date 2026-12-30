@@ -37,6 +37,7 @@ Two more checks run real questions through the CLI. They need question files tha
 |---|---|
 | `src/cli.js` | Command routing |
 | `src/config.js` | Loads the config, expands `~`, validates |
+| `src/text.js` | Reads a text file and rejects anything but UTF-8 |
 | `src/chunker.js` | Splits Markdown into chunks by heading |
 | `src/embedder.js` | Loads the model and turns text into vectors |
 | `src/indexer.js` | Walks the sources and embeds new or changed chunks |
