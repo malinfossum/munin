@@ -123,7 +123,7 @@ test("a second import skips unchanged sessions and picks up changed ones", async
 	assert.ok((await readFile(output, "utf8")).includes("a longer altered one"))
 })
 
-test("a run with a failed session leaves the ledger alone, so the next run redoes it", async (t) => {
+test("a run with a failed session saves no ledger, so the next run redoes it", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
 	t.after(() => rm(tmp, { recursive: true, force: true }))
 	const source = path.join(tmp, "source")
