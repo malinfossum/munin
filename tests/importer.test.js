@@ -88,7 +88,29 @@ test("NUL characters are dropped from imported text", () => {
 	const markdown = transcriptToMarkdown(userLine(spaced), { name: "a" })
 	assert.ok(markdown.endsWith("**User:** hello\n"))
 	const password = [..."password=hunter2fake"].join("\0")
-	assert.ok(!transcriptToMarkdown(userLine(password), { name: "a" }).includes("hunter2fake"))
+	const scrubbed = transcriptToMarkdown(userLine(password), { name: "a" })
+	assert.ok(scrubbed.endsWith("**User:** password=[scrubbed]\n"))
+})
+
+test("a second import skips unchanged sessions and picks up changed ones", async (t) => {
+	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
+	t.after(() => rm(tmp, { recursive: true, force: true }))
+	const source = path.join(tmp, "source")
+	await mkdir(source, { recursive: true })
+	const grown = path.join(source, "grown.jsonl")
+	await writeFile(grown, userLine("first fact"), "utf8")
+	await writeFile(path.join(source, "same.jsonl"), userLine("steady fact"), "utf8")
+	const config = {
+		importSources: [{ path: source }],
+		importedDir: path.join(tmp, "imported"),
+	}
+	assert.deepEqual(await runImport(config), { written: 2, skipped: 0, unchanged: 0, failed: [] })
+	assert.deepEqual(await runImport(config), { written: 0, skipped: 0, unchanged: 2, failed: [] })
+
+	await writeFile(grown, [userLine("first fact"), userLine("second fact")].join("\n"), "utf8")
+	assert.deepEqual(await runImport(config), { written: 1, skipped: 0, unchanged: 1, failed: [] })
+	const output = await readFile(path.join(config.importedDir, "grown.jsonl.md"), "utf8")
+	assert.ok(output.includes("second fact"))
 })
 
 test("the same relative path in two sources produces two outputs", async (t) => {
