@@ -28,7 +28,11 @@ Only conversation text. Tool output, tool calls and Claude's thinking are droppe
 
 Before anything is written, key-shaped strings are replaced with `[scrubbed]`. Long opaque tokens like git SHAs are scrubbed too, by design. Norwegian fødselsnummer, D-nummer, kontonummer and card numbers are scrubbed when they pass their checksum (mod 11 or Luhn).
 
-Older imports keep the scrubbing they were written with. To scrub them again, delete `.sentinel.json` in the `imported/` folder and run `munin import`. That only reaches sessions whose transcript still exists. For the rest, delete the session's file in `imported/` if you no longer want it.
+Older imports keep the scrubbing they were written with. One that `munin index` leaves out for its encoding can also hold secrets the scrubbing missed. To convert old imports again:
+
+1. Delete `.sentinel.json` in the `imported/` folder and run `munin import`. This reaches only sessions whose transcript is still in an import source. If the order of `importSources` has changed, the new files get new names, so delete the old ones.
+2. For any other session, delete its file in `imported/` if you no longer want it.
+3. Run `munin index`. Until then, the old text stays searchable.
 
 ## How imported text ranks
 
