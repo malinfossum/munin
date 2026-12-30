@@ -101,7 +101,7 @@ async function readConfigFile(filePath) {
 		if (isMissing) return null
 		throw new Error(`could not read ${filePath} (${error.code})`)
 	}
-	const config = parseObject(raw)
+	const config = parseObject(raw.replace(/^\uFEFF/, ""))
 	if (!config) throw new Error(`${filePath} is not a valid JSON object`)
 	return config
 }

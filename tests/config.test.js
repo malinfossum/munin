@@ -291,6 +291,13 @@ test("a config that is not a JSON object is an error", async (t) => {
 	}
 })
 
+// Windows PowerShell 5.1 puts a byte order mark first when it saves as UTF-8.
+test("a config saved with a byte order mark is read", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	await writeFile(localConfig, '\uFEFF{"sources": ["/mine"]}')
+	assert.equal((await loadConfig(root)).sources[0].path, "/mine")
+})
+
 // Containers can set the home folder to /dev/null, and no path under a file exists.
 test("the defaults apply when there is no config of the user's own", async (t) => {
 	const { root, baseConfig } = await makeCheckout(t)
