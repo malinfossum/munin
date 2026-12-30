@@ -324,17 +324,24 @@ test("a config that is not a JSON object is an error", async (t) => {
 	}
 })
 
-// Windows PowerShell 5.1 saves like this: UTF-16 with >, UTF-8 with a mark on request.
+// Windows PowerShell 5.1 puts a byte order mark first when it saves as UTF-8.
 test("a config saved with a byte order mark is read", async (t) => {
 	const { root, localConfig } = await makeCheckout(t)
-	const text = '\uFEFF{"sources": ["/blåbær"]}'
-	for (const [encoding, bytes] of [
-		["UTF-8", Buffer.from(text)],
-		["UTF-16 LE", Buffer.from(text, "utf16le")],
-		["UTF-16 BE", Buffer.from(text, "utf16le").swap16()],
-	]) {
-		await writeFile(localConfig, bytes)
-		assert.equal((await loadConfig(root)).sources[0].path, "/blåbær", encoding)
+	await writeFile(localConfig, '\uFEFF{"sources": ["/mine"]}')
+	assert.equal((await loadConfig(root)).sources[0].path, "/mine")
+})
+
+// Windows PowerShell 5.1 saves as UTF-16 with >, and as ANSI with Set-Content.
+test("a config in another encoding is an error that says so", async (t) => {
+	const { root, localConfig } = await makeCheckout(t)
+	const text = '{"sources": ["/blåbær"]}'
+	for (const encoding of ["utf16le", "latin1"]) {
+		await writeFile(localConfig, Buffer.from(text, encoding))
+		await assert.rejects(
+			loadConfig(root),
+			{ message: `${localConfig} is not saved as UTF-8` },
+			encoding
+		)
 	}
 })
 

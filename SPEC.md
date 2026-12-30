@@ -35,6 +35,7 @@ munin/
 │   ├── importer.js     # session transcripts → dated markdown
 │   ├── scrub.js        # replaces secrets and ID numbers in imported text
 │   ├── context.js      # builds the proactive-recall block
+│   ├── text.js         # reads text files, UTF-8 only
 │   └── store.js        # index persistence (data/index.json)
 ├── tests/              # node --test, pure-logic modules only
 ├── data/               # index + model cache (gitignored — contains private memory text)

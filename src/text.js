@@ -1,20 +1,25 @@
 import { readFile } from "node:fs/promises"
 
-// Windows PowerShell 5.1 saves as UTF-16 with >, and puts a byte order mark
-// first when it is asked for UTF-8. TextDecoder drops the mark.
-export async function readText(filePath) {
+export class NotUtf8Error extends Error {}
+
+// Reads UTF-8 and nothing else. In a wrong encoding, or two in one file, a
+// <private> tag goes unseen. TextDecoder drops a byte order mark.
+// allowBadBytes is for files a crash can cut off in the middle of a letter.
+export async function readText(filePath, { allowBadBytes = false } = {}) {
 	const bytes = await readFile(filePath)
-	return new TextDecoder(encodingOf(bytes)).decode(bytes)
+	const text = decode(bytes, !allowBadBytes)
+	// UTF-16 passes as UTF-8 with a NUL beside each letter.
+	if (text === null || /(?:[^\0]\0){4}/.test(text)) {
+		throw new NotUtf8Error(`${filePath} is not saved as UTF-8`)
+	}
+	return text
 }
 
-// UTF-16 without a mark, or appended to a UTF-8 file by >>, leaves a NUL after
-// each letter. The text can't be searched, and a <private> tag in it goes unseen.
-export function hasStrayUtf16(text) {
-	return /(?:[^\0]\0){4}/.test(text)
-}
-
-function encodingOf([first, second]) {
-	if (first === 0xff && second === 0xfe) return "utf-16le"
-	if (first === 0xfe && second === 0xff) return "utf-16be"
-	return "utf-8"
+function decode(bytes, fatal) {
+	try {
+		return new TextDecoder("utf-8", { fatal }).decode(bytes)
+	} catch (error) {
+		if (error.code === "ERR_ENCODING_INVALID_ENCODED_DATA") return null
+		throw error
+	}
 }

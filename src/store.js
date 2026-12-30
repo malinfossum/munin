@@ -30,7 +30,7 @@ function isIndex(value) {
 }
 
 // One bad number would silently skew every score it touches.
-export function isVector(value, size = value?.length) {
+export function isVector(value, size) {
 	return (
 		Array.isArray(value) &&
 		value.length > 0 &&

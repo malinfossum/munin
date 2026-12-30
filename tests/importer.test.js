@@ -85,12 +85,31 @@ test("runImport reports a missing source as a friendly error", async (t) => {
 test("a transcript saved with a byte order mark is imported", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
 	t.after(() => rm(tmp, { recursive: true, force: true }))
-	const text = `\uFEFF${userLine("a fact")}`
-	await writeFile(path.join(tmp, "a.jsonl"), text)
-	await writeFile(path.join(tmp, "b.jsonl"), text, "utf16le")
+	await writeFile(path.join(tmp, "a.jsonl"), `\uFEFF${userLine("a fact")}`)
 	const importedDir = path.join(tmp, "imported")
 	const stats = await runImport({ importSources: [{ path: tmp }], importedDir })
-	assert.equal(stats.written, 2)
+	assert.equal(stats.written, 1)
+})
+
+test("a UTF-16 transcript is reported, a cut-off one is still imported", async (t) => {
+	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
+	t.after(() => rm(tmp, { recursive: true, force: true }))
+	const text = `${userLine("a fact")}\n`
+	await writeFile(path.join(tmp, "utf16.jsonl"), text, "utf16le")
+	// A crash can end the file in the middle of a letter.
+	const half = Buffer.from("å").subarray(0, 1)
+	await writeFile(path.join(tmp, "cut.jsonl"), Buffer.concat([Buffer.from(text), half]))
+	const importedDir = path.join(tmp, "imported")
+	const stats = await runImport({ importSources: [{ path: tmp }], importedDir })
+	assert.equal(stats.written, 1)
+	assert.deepEqual(stats.failed, ["utf16.jsonl"])
+})
+
+// Pasted UTF-16 output, which the index would take for a wrong encoding.
+test("NUL characters are dropped from imported text", () => {
+	const spaced = [..."<private>secret</private>hello"].join("\0")
+	const markdown = transcriptToMarkdown(userLine(spaced), { name: "a" })
+	assert.ok(markdown.endsWith("**User:** hello\n"))
 })
 
 test("the same relative path in two sources produces two outputs", async (t) => {

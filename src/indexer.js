@@ -4,7 +4,7 @@ import path from "node:path"
 import { chunkMarkdown } from "./chunker.js"
 import { stripPrivate } from "./scrub.js"
 import { CorruptIndexError, isVector, loadIndex, saveIndex } from "./store.js"
-import { hasStrayUtf16, readText } from "./text.js"
+import { NotUtf8Error, readText } from "./text.js"
 
 const EMBED_BATCH = 16
 
@@ -23,15 +23,15 @@ export async function buildIndex(config, embed) {
 
 	const chunks = []
 	const skipped = []
-	const garbled = []
+	const notUtf8 = []
 	let fileCount = 0
 	for (const source of config.sources) {
 		const found = await findMarkdownFiles(source.path)
 		skipped.push(...found.skipped)
 		for (const filePath of found.files) {
-			const raw = await readText(filePath)
-			if (hasStrayUtf16(raw)) {
-				garbled.push(filePath)
+			const raw = await readTextOrNull(filePath)
+			if (raw === null) {
+				notUtf8.push(filePath)
 				continue
 			}
 			fileCount++
@@ -52,20 +52,12 @@ export async function buildIndex(config, embed) {
 		}
 	}
 
-	const pending = chunks.filter((chunk) => !reusable.has(chunk.hash))
-	for (let i = 0; i < pending.length; i += EMBED_BATCH) {
-		const batch = pending.slice(i, i + EMBED_BATCH)
-		const vectors = await embed(batch.map(embedText))
-		batch.forEach((chunk, j) => {
-			// Saved, it would make every later load call the index corrupt.
-			if (!isVector(vectors[j])) {
-				throw new Error(`the model returned an unusable vector for ${chunk.file}`)
-			}
-			chunk.vector = vectors[j]
-		})
-	}
-	for (const chunk of chunks) {
-		if (!chunk.vector) chunk.vector = reusable.get(chunk.hash)
+	let embedded = await fillVectors(chunks, reusable, embed)
+	// An unpinned model can change its vector size under the same name, and
+	// vectors of two sizes can't be compared.
+	const size = chunks[0]?.vector.length
+	if (chunks.some((chunk) => chunk.vector.length !== size)) {
+		embedded = await fillVectors(chunks, new Map(), embed)
 	}
 
 	const meta = {
@@ -80,10 +72,39 @@ export async function buildIndex(config, embed) {
 	return {
 		files: fileCount,
 		chunks: chunks.length,
-		embedded: pending.length,
+		embedded,
 		skipped,
-		garbled,
+		notUtf8,
 		replacedCorrupt,
+	}
+}
+
+// Reuses the stored vectors that still fit and returns how many were embedded.
+async function fillVectors(chunks, reusable, embed) {
+	for (const chunk of chunks) chunk.vector = reusable.get(chunk.hash)
+	const pending = chunks.filter((chunk) => !chunk.vector)
+	let size
+	for (let i = 0; i < pending.length; i += EMBED_BATCH) {
+		const batch = pending.slice(i, i + EMBED_BATCH)
+		const vectors = await embed(batch.map(embedText))
+		size ??= vectors[0]?.length
+		batch.forEach((chunk, j) => {
+			// Saved, it would make every later load call the index corrupt.
+			if (!isVector(vectors[j], size)) {
+				throw new Error(`the model returned an unusable vector for ${chunk.file}`)
+			}
+			chunk.vector = vectors[j]
+		})
+	}
+	return pending.length
+}
+
+async function readTextOrNull(filePath) {
+	try {
+		return await readText(filePath)
+	} catch (error) {
+		if (error instanceof NotUtf8Error) return null
+		throw error
 	}
 }
 

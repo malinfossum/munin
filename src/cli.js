@@ -36,8 +36,8 @@ async function runIndex() {
 	if (stats.replacedCorrupt) {
 		console.warn("warning: the old index was corrupt, so it was rebuilt from scratch")
 	}
-	for (const garbledPath of stats.garbled) {
-		console.warn(`warning: left out, save it as UTF-8: ${hideHome(garbledPath)}`)
+	for (const filePath of stats.notUtf8) {
+		console.warn(`warning: left out, not all of it is UTF-8: ${hideHome(filePath)}`)
 	}
 	for (const skippedPath of stats.skipped) {
 		console.warn(`warning: skipped link (not followed): ${hideHome(skippedPath)}`)

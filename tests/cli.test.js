@@ -85,7 +85,7 @@ test("index names a file it leaves out for its encoding", async (t) => {
 	await writeFile(path.join(home.home, "notes", "bad.md"), Buffer.from("no mark", "utf16le"))
 	const { code, stderr } = await munin(home, "index")
 	assert.equal(code, 0)
-	assert.match(stderr, /left out, save it as UTF-8: ~[\\/]notes[\\/]bad\.md/)
+	assert.match(stderr, /left out, not all of it is UTF-8: ~[\\/]notes[\\/]bad\.md/)
 })
 
 test("an installed copy runs without a home folder", async (t) => {

@@ -156,35 +156,46 @@ test("private blocks in curated files are never indexed", async (t) => {
 	assert.ok(raw.includes("public fact") && raw.includes("another fact"))
 })
 
-// The mark would hide the first heading, and UTF-16 would also hide <private>.
-test("a file saved with a byte order mark keeps its heading and its private blocks", async (t) => {
+// Windows PowerShell 5.1 can add the mark, and it would hide the first heading.
+test("a file saved with a byte order mark keeps its first heading", async (t) => {
 	const config = await makeNotesConfig(t)
-	const text = "\uFEFF# Atlas\npublic fact\n<private>\nhidden fact\n</private>"
-	for (const [encoding, bytes] of [
-		["UTF-8", Buffer.from(text)],
-		["UTF-16 LE", Buffer.from(text, "utf16le")],
+	await writeFile(config.sources[0].path, "\uFEFF# Atlas\nfacts")
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	assert.equal((await loadIndex(config.dataDir)).chunks[0].heading, "Atlas")
+})
+
+// Read as UTF-8, or as UTF-16, some part of these would hide its <private> tag.
+test("a file that is not all UTF-8 is left out and reported", async (t) => {
+	const config = await makeNotesConfig(t)
+	const doc = config.sources[0].path
+	const text = "# Notes\n<private>hidden</private>\n"
+	const utf16 = Buffer.from(text, "utf16le")
+	const mark = Buffer.from([0xff, 0xfe])
+	for (const [kind, bytes] of [
+		["UTF-16 with a mark", Buffer.concat([mark, utf16])],
+		["UTF-16 without a mark", utf16],
+		["UTF-16 after UTF-8", Buffer.concat([Buffer.from(text), utf16])],
+		["UTF-8 after UTF-16", Buffer.concat([mark, utf16, Buffer.from(text)])],
+		["ANSI", Buffer.from("# Blåbær", "latin1")],
 	]) {
-		await writeFile(config.sources[0].path, bytes)
-		await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
-		const { chunks } = await loadIndex(config.dataDir)
-		assert.deepEqual(
-			chunks.map((chunk) => [chunk.heading, chunk.text]),
-			[["Atlas", "public fact"]],
-			encoding
-		)
+		await writeFile(doc, bytes)
+		const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+		assert.deepEqual(result.notUtf8, [doc], kind)
+		assert.equal(result.files, 0, kind)
+		assert.deepEqual((await loadIndex(config.dataDir)).chunks, [], kind)
 	}
 })
 
-// PowerShell 5.1 does this with >>: the tail is unreadable, and so is its <private>.
-test("a file with UTF-16 inside UTF-8 is left out and reported", async (t) => {
+// An unpinned hub model can change under the same name.
+test("everything is embedded again when the vector size changes", async (t) => {
 	const config = await makeNotesConfig(t)
 	const doc = config.sources[0].path
-	const tail = Buffer.from("<private>hidden</private>", "utf16le")
-	await writeFile(doc, Buffer.concat([Buffer.from("# Notes\nfacts\n"), tail]))
-	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
-	assert.deepEqual(result.garbled, [doc])
-	assert.equal(result.files, 0)
-	assert.deepEqual((await loadIndex(config.dataDir)).chunks, [])
+	await writeFile(doc, "# Notes\n## A\nfacts")
+	await buildIndex(config, async (texts) => texts.map(() => [1, 0]))
+	await writeFile(doc, "# Notes\n## A\nfacts\n## B\nmore")
+	const result = await buildIndex(config, async (texts) => texts.map(() => [1, 0, 0]))
+	assert.equal(result.embedded, 2)
+	assert.equal((await loadIndex(config.dataDir)).chunks.length, 2)
 })
 
 // Saved, the index would be refused on every load, and a rebuild would repeat it.

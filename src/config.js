@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { readText } from "./text.js"
+import { NotUtf8Error, readText } from "./text.js"
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url))
 
@@ -99,6 +99,7 @@ async function readConfigFile(filePath) {
 	try {
 		raw = await readText(filePath)
 	} catch (error) {
+		if (error instanceof NotUtf8Error) throw error
 		const isMissing =
 			error.code === "ENOTDIR" || (error.code === "ENOENT" && !isBehindBrokenLink(filePath))
 		if (isMissing) return null
