@@ -158,7 +158,7 @@ munin/
 - [x] MIT license file present; git author uses the public dev email
 - [x] Published on npm as `@malinfossum/munin` (public, MIT; first publish 0.6.0 on
       2026-08-24). Every release's tarball is downloaded from the registry and
-      checked: sha1 matches the local pack, only the files `package.json` lists, no `data/`,
+      checked: sha1 matches the local pack, only `package.json` and the files it lists, no `data/`,
       no index, no transcripts, no private email, no personal paths
 
 ## Proof it works
