@@ -141,22 +141,18 @@ test("import and search show the home folder in a project name as ~", async (t) 
 	}
 })
 
-test("import says which files it deleted and which it kept", async (t) => {
+test("import names the file of a session without text left, and its folder", async (t) => {
 	const home = await makeHome(t, { importSources: ["~/projects"] })
 	const project = path.join(home.home, "projects", "tea")
 	await mkdir(project, { recursive: true })
 	const turn = (content) => JSON.stringify({ type: "user", message: { content } })
 	await writeFile(path.join(project, "hidden.jsonl"), turn("Tea is ready"))
-	await writeFile(path.join(project, "damaged.jsonl"), turn("Tea is cold"))
 	await munin(home, "import")
 
 	await writeFile(path.join(project, "hidden.jsonl"), turn("<private>Tea</private>"))
-	await writeFile(path.join(project, "damaged.jsonl"), "")
-	const { code, stdout, stderr } = await munin(home, "import")
+	const { code, stderr } = await munin(home, "import")
 	assert.equal(code, 0, stderr)
-	assert.match(stdout, /Deleted 1 imported file/)
-	assert.match(stderr, /Check it in .*imported, .*: tea--damaged\.jsonl\.md/)
-	assert.ok(!stderr.includes("hidden"))
+	assert.match(stderr, /no text left.*[\\/]imported.*: tea--hidden\.jsonl\.md/)
 })
 
 test("replaced model files make search ask for a new index", async (t) => {

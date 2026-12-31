@@ -97,22 +97,17 @@ async function runImportCommand() {
 	}
 	for (const name of stats.kept) {
 		console.warn(
-			`warning: kept, may hold text its session no longer has. Check it in ${hideHome(config.importedDir)}, and delete it if so: ${hideHome(name)}`
+			`warning: a session has no text left, but its old file may still hold some. Check it in ${hideHome(config.importedDir)}, and delete it if the text should be gone: ${hideHome(name)}`
 		)
 	}
 	console.log(
 		`Imported ${stats.written} sessions (${stats.unchanged} unchanged, ${stats.skipped} empty, ${stats.failed.length} failed).`
 	)
-	if (stats.removed > 0) {
-		console.log(
-			`Deleted ${stats.removed} imported ${stats.removed === 1 ? "file" : "files"} whose session has no text left.`
-		)
-	}
 	if (stats.failed.length > 0) {
-		console.warn("import not finished: fix the failures and re-run")
+		console.warn("sentinel not updated — fix the failures and re-run")
 		process.exitCode = 1
 	}
-	console.log('Run "munin index" to update the search with these changes.')
+	console.log('Run "munin index" to make the imported sessions searchable.')
 }
 
 // Proactive recall (spec M5). Fail-safe means silent: always exit 0, never a

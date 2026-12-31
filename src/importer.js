@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
@@ -53,92 +53,25 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 	return `${heading}\n\n${turns.join("\n\n")}\n`
 }
 
-// Incremental import: sessions unchanged since the sentinel's "files" are
-// skipped. One that failed or has no text is not listed there, so the next
-// run reads it again. The sentinel's "outputs" name the transcript that last
-// wrote each imported file. Deleting depends on them, so they are saved after
-// a run with failures too.
+// One-time-with-resume import: unchanged files (per the sentinel) are
+// skipped; the sentinel is rewritten only after a fully successful run,
+// so a crashed import redoes its work instead of half-counting it.
+// Imported files are never deleted, since one can be the only copy left.
 export async function runImport(config) {
 	if (config.importSources.length === 0) {
 		throw new Error(
 			'no import sources configured — add "importSources" to munin.config.json (import is opt-in)'
 		)
 	}
-	const sessions = await findSessions(config.importSources)
 	await mkdir(config.importedDir, { recursive: true })
 	const sentinelPath = path.join(config.importedDir, SENTINEL)
-	const { files: previous, outputs } = await readSentinel(sentinelPath)
+	const previous = await readSentinel(sentinelPath)
 	const files = { ...previous }
-	const found = new Set(sessions.map((session) => session.ledgerKey))
-	const onDisk = new Set(await readdir(config.importedDir))
-	// Text a stopped import left behind. The next run tries again if it is locked.
-	for (const name of onDisk) {
-		if (name.endsWith(".jsonl.md.tmp")) {
-			await rm(path.join(config.importedDir, name)).catch(() => {})
-		}
-	}
-	const stats = { written: 0, skipped: 0, unchanged: 0, removed: 0, kept: [], failed: [] }
-	const emptied = []
-	const failedKeys = []
+	const stats = { written: 0, skipped: 0, unchanged: 0, kept: [], failed: [] }
+	const writtenNames = new Set()
+	const emptiedNames = new Set()
 
-	for (const session of sessions) {
-		const { filePath, ledgerKey, relPath, outName } = session
-		try {
-			const { size, mtimeMs } = await stat(filePath)
-			if (previous[ledgerKey]?.size === size && previous[ledgerKey]?.mtimeMs === mtimeMs) {
-				stats.unchanged++
-				continue
-			}
-			const jsonlText = await readFile(filePath, "utf8")
-			const markdown = transcriptToMarkdown(jsonlText, {
-				name: path.basename(filePath, ".jsonl").slice(0, 8),
-			})
-			if (!markdown) {
-				// The text may have been marked private since the last import.
-				const own = [...onDisk].filter((name) => outputs[name] === ledgerKey)
-				for (const name of isIntact(jsonlText) ? own : []) {
-					await rm(path.join(config.importedDir, name))
-					onDisk.delete(name)
-					delete outputs[name]
-					stats.removed++
-				}
-				delete files[ledgerKey]
-				emptied.push(session)
-				stats.skipped++
-				continue
-			}
-			const outPath = path.join(config.importedDir, outName)
-			await writeFile(`${outPath}.tmp`, markdown, "utf8")
-			// Saved before the file changes hands: after a stopped run, the old
-			// owner must not be able to delete it.
-			if (outputs[outName] && outputs[outName] !== ledgerKey) {
-				delete outputs[outName]
-				await saveSentinel(sentinelPath, previous, outputs)
-			}
-			await rename(`${outPath}.tmp`, outPath)
-			outputs[outName] = ledgerKey
-			files[ledgerKey] = { size, mtimeMs }
-			stats.written++
-		} catch {
-			failedKeys.push(ledgerKey)
-			stats.failed.push(relPath)
-		}
-	}
-	// After the loop: overlapping sources share a key, and a later session can
-	// still rewrite a file.
-	for (const key of failedKeys) delete files[key]
-	stats.kept = [...onDisk].filter((name) =>
-		emptied.some((session) => mayHoldText(name, session, outputs[name], found))
-	)
-	await saveSentinel(sentinelPath, files, outputs)
-	return stats
-}
-
-// Every session in every source, listed before anything is changed, so a
-// missing source can't stop an import halfway.
-async function findSessions(importSources) {
-	const sessions = []
-	for (const [index, source] of importSources.entries()) {
+	for (const [sourceIndex, source] of config.importSources.entries()) {
 		let transcripts
 		try {
 			transcripts = await findTranscripts(source.path)
@@ -150,32 +83,50 @@ async function findSessions(importSources) {
 			// source, so the same relative path in two sources cannot collide.
 			const ledgerKey = filePath.replaceAll("\\", "/")
 			const relPath = path.relative(source.path, filePath).replaceAll("\\", "/")
-			const flat = `${relPath.replaceAll("/", "--")}.md`
-			const outName = index === 0 ? flat : `src${index}--${flat}`
-			sessions.push({ filePath, ledgerKey, relPath, outName })
+			try {
+				const { size, mtimeMs } = await stat(filePath)
+				if (previous[ledgerKey]?.size === size && previous[ledgerKey]?.mtimeMs === mtimeMs) {
+					stats.unchanged++
+					continue
+				}
+				const markdown = transcriptToMarkdown(await readFile(filePath, "utf8"), {
+					name: path.basename(filePath, ".jsonl").slice(0, 8),
+				})
+				if (!markdown) {
+					delete files[ledgerKey]
+					emptiedNames.add(`${path.basename(filePath)}.md`)
+					stats.skipped++
+					continue
+				}
+				const flat = `${relPath.replaceAll("/", "--")}.md`
+				const outName = sourceIndex === 0 ? flat : `src${sourceIndex}--${flat}`
+				const outPath = path.join(config.importedDir, outName)
+				await writeFile(`${outPath}.tmp`, markdown, "utf8")
+				await rename(`${outPath}.tmp`, outPath)
+				writtenNames.add(outName)
+				files[ledgerKey] = { size, mtimeMs }
+				stats.written++
+			} catch {
+				stats.failed.push(relPath)
+			}
 		}
 	}
-	return sessions
-}
-
-// Whether an imported file holds this session's text, or may hold it: the
-// transcript's own name matches, and the file has no known owner (Munin 0.8.2
-// and older saved none) or its owner's transcript is gone.
-function mayHoldText(name, { filePath, ledgerKey }, owner, found) {
-	if (owner === ledgerKey) return true
-	const baseName = `${path.basename(filePath)}.md`
-	return !found.has(owner) && (name === baseName || name.endsWith(`--${baseName}`))
-}
-
-// False for an emptied or damaged transcript, which says nothing about what
-// the session's text should be now.
-function isIntact(jsonlText) {
-	const lines = jsonlText.split("\n").filter((line) => line.trim())
-	try {
-		return lines.map((line) => JSON.parse(line)).some((entry) => typeof entry?.type === "string")
-	} catch {
-		return false
+	// Matched on the transcript's own name, which stays the same when its folder
+	// moves or the sources change order.
+	stats.kept = (await readdir(config.importedDir)).filter(
+		(name) =>
+			!writtenNames.has(name) &&
+			[...emptiedNames].some((emptied) => name === emptied || name.endsWith(`--${emptied}`))
+	)
+	if (stats.failed.length === 0) {
+		await writeFile(
+			`${sentinelPath}.tmp`,
+			JSON.stringify({ importedAt: new Date().toISOString(), files }, null, "\t"),
+			"utf8"
+		)
+		await rename(`${sentinelPath}.tmp`, sentinelPath)
 	}
+	return stats
 }
 
 // Transcripts sit at the top of each import source or one directory down
@@ -194,22 +145,11 @@ async function findTranscripts(dir) {
 	return found
 }
 
-async function saveSentinel(sentinelPath, files, outputs) {
-	const importedAt = new Date().toISOString()
-	await writeFile(
-		`${sentinelPath}.tmp`,
-		JSON.stringify({ importedAt, files, outputs }, null, "\t"),
-		"utf8"
-	)
-	await rename(`${sentinelPath}.tmp`, sentinelPath)
-}
-
 async function readSentinel(sentinelPath) {
 	try {
-		const { files, outputs } = JSON.parse(await readFile(sentinelPath, "utf8"))
-		return { files: files ?? {}, outputs: outputs ?? {} }
+		return JSON.parse(await readFile(sentinelPath, "utf8")).files ?? {}
 	} catch {
-		return { files: {}, outputs: {} }
+		return {}
 	}
 }
 
