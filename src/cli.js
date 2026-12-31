@@ -97,7 +97,7 @@ async function runImportCommand() {
 	}
 	for (const name of stats.kept) {
 		console.warn(
-			`warning: kept, but its session gives no text now. Delete it if it should be gone: ${hideHome(name)}`
+			`warning: kept, may hold text its session no longer has. Check it, and delete it if so: ${hideHome(name)}`
 		)
 	}
 	console.log(

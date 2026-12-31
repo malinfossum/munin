@@ -53,45 +53,83 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 	return `${heading}\n\n${turns.join("\n\n")}\n`
 }
 
-// One-time-with-resume import: unchanged files (per the sentinel) are
-// skipped; its "files" move on only after a fully successful run, so a
-// crashed import redoes its work instead of half-counting it. Its "outputs"
-// name the transcript that last wrote each imported file. They are saved
-// after a failed run too, because deleting depends on them.
+// Incremental import: sessions unchanged since the sentinel's "files" are
+// skipped, and one that failed is not listed there, so the next run retries
+// it. The sentinel's "outputs" name the transcript that last wrote each
+// imported file. Deleting depends on them, so they are saved after a run
+// with failures too.
 export async function runImport(config) {
 	if (config.importSources.length === 0) {
 		throw new Error(
 			'no import sources configured — add "importSources" to munin.config.json (import is opt-in)'
 		)
 	}
+	const sessions = await findSessions(config.importSources)
 	await mkdir(config.importedDir, { recursive: true })
 	const sentinelPath = path.join(config.importedDir, SENTINEL)
-	const { files: previous, outputs } = await readSentinel(sentinelPath)
+	const ledger = await readSentinel(sentinelPath)
+	const { files: previous, outputs } = ledger
 	const files = { ...previous }
-	const onDisk = await readdir(config.importedDir)
+	const found = new Set(sessions.map((session) => session.ledgerKey))
+	const onDisk = new Set(await readdir(config.importedDir))
+	// Text a stopped import left behind.
+	for (const name of onDisk) {
+		if (name.endsWith(".jsonl.md.tmp")) await rm(path.join(config.importedDir, name))
+	}
 	const stats = { written: 0, skipped: 0, unchanged: 0, removed: 0, kept: [], failed: [] }
 
-	// A session without text may have been marked private since its last import.
-	const removeOutputs = async (ledgerKey, flat, isReadable) => {
-		const own = onDisk.filter((name) => outputs[name] === ledgerKey)
-		// From Munin 0.8.2 and older, which saved no file names.
-		const unowned = onDisk.filter(
-			(name) => !outputs[name] && name.replace(/^src\d+--/, "") === flat
-		)
-		const isOnlyOwner = previous[ledgerKey] && !hasRival(Object.keys(previous), ledgerKey, flat)
-		const removable = isReadable ? [...own, ...(isOnlyOwner ? unowned : [])] : []
-		for (const name of removable) {
-			await rm(path.join(config.importedDir, name), { force: true })
-			onDisk.splice(onDisk.indexOf(name), 1)
-			delete outputs[name]
-			stats.removed++
+	for (const session of sessions) {
+		const { filePath, ledgerKey, relPath, outName } = session
+		try {
+			const { size, mtimeMs } = await stat(filePath)
+			if (previous[ledgerKey]?.size === size && previous[ledgerKey]?.mtimeMs === mtimeMs) {
+				stats.unchanged++
+				continue
+			}
+			const jsonlText = await readFile(filePath, "utf8")
+			const markdown = transcriptToMarkdown(jsonlText, {
+				name: path.basename(filePath, ".jsonl").slice(0, 8),
+			})
+			if (!markdown) {
+				// The text may have been marked private since the last import.
+				const removable = isIntact(jsonlText) ? findOwnFiles(session, onDisk, ledger) : []
+				for (const name of removable) {
+					await rm(path.join(config.importedDir, name))
+					onDisk.delete(name)
+					delete outputs[name]
+					stats.removed++
+				}
+				const kept = findPossibleFiles(session, onDisk, outputs, found)
+				stats.kept.push(...kept.filter((name) => !stats.kept.includes(name)))
+				if (removable.length > 0 || kept.length === 0) delete files[ledgerKey]
+				stats.skipped++
+				continue
+			}
+			const outPath = path.join(config.importedDir, outName)
+			await writeFile(`${outPath}.tmp`, markdown, "utf8")
+			await rename(`${outPath}.tmp`, outPath)
+			outputs[outName] = ledgerKey
+			files[ledgerKey] = { size, mtimeMs }
+			stats.written++
+		} catch {
+			stats.failed.push(relPath)
 		}
-		const kept = [...own, ...unowned].filter((name) => !removable.includes(name))
-		stats.kept.push(...kept.filter((name) => !stats.kept.includes(name)))
-		if (kept.length === 0) delete files[ledgerKey]
 	}
+	const importedAt = new Date().toISOString()
+	await writeFile(
+		`${sentinelPath}.tmp`,
+		JSON.stringify({ importedAt, files, outputs }, null, "\t"),
+		"utf8"
+	)
+	await rename(`${sentinelPath}.tmp`, sentinelPath)
+	return stats
+}
 
-	for (const [sourceIndex, source] of config.importSources.entries()) {
+// Every session in every source, listed before anything is changed, so a
+// missing source can't stop an import halfway.
+async function findSessions(importSources) {
+	const sessions = []
+	for (const [index, source] of importSources.entries()) {
 		let transcripts
 		try {
 			transcripts = await findTranscripts(source.path)
@@ -103,61 +141,47 @@ export async function runImport(config) {
 			// source, so the same relative path in two sources cannot collide.
 			const ledgerKey = filePath.replaceAll("\\", "/")
 			const relPath = path.relative(source.path, filePath).replaceAll("\\", "/")
-			try {
-				const { size, mtimeMs } = await stat(filePath)
-				if (previous[ledgerKey]?.size === size && previous[ledgerKey]?.mtimeMs === mtimeMs) {
-					stats.unchanged++
-					continue
-				}
-				const jsonlText = await readFile(filePath, "utf8")
-				const markdown = transcriptToMarkdown(jsonlText, {
-					name: path.basename(filePath, ".jsonl").slice(0, 8),
-				})
-				const flat = `${relPath.replaceAll("/", "--")}.md`
-				if (!markdown) {
-					await removeOutputs(ledgerKey, flat, hasReadableLine(jsonlText))
-					stats.skipped++
-					continue
-				}
-				const outName = sourceIndex === 0 ? flat : `src${sourceIndex}--${flat}`
-				const outPath = path.join(config.importedDir, outName)
-				await writeFile(`${outPath}.tmp`, markdown, "utf8")
-				await rename(`${outPath}.tmp`, outPath)
-				outputs[outName] = ledgerKey
-				files[ledgerKey] = { size, mtimeMs }
-				stats.written++
-			} catch {
-				stats.failed.push(relPath)
-			}
+			const flat = `${relPath.replaceAll("/", "--")}.md`
+			const outName = index === 0 ? flat : `src${index}--${flat}`
+			sessions.push({ filePath, ledgerKey, relPath, flat, outName })
 		}
 	}
-	const ledger = {
-		importedAt: new Date().toISOString(),
-		files: stats.failed.length === 0 ? files : previous,
-		outputs,
-	}
-	await writeFile(`${sentinelPath}.tmp`, JSON.stringify(ledger, null, "\t"), "utf8")
-	await rename(`${sentinelPath}.tmp`, sentinelPath)
-	return stats
+	return sessions
 }
 
-// Whether another transcript can have written the same file name.
-function hasRival(ledgerKeys, ledgerKey, flat) {
-	return ledgerKeys.some(
+// The imported files that hold only this session's text.
+function findOwnFiles({ ledgerKey, flat, outName }, onDisk, { files, outputs }) {
+	const own = [...onDisk].filter((name) => outputs[name] === ledgerKey)
+	// Munin 0.8.2 and older saved no owners. The name decides then, unless
+	// another transcript can have written it.
+	const hasRival = Object.keys(files).some(
 		(key) => key !== ledgerKey && `${key.replaceAll("/", "--")}.md`.endsWith(`--${flat}`)
 	)
+	const isOlderImport = files[ledgerKey] && onDisk.has(outName) && !outputs[outName]
+	return isOlderImport && !hasRival ? [...own, outName] : own
 }
 
-// False for an emptied or damaged file, which says nothing about what the
-// session's text should be now.
-function hasReadableLine(jsonlText) {
-	return jsonlText.split("\n").some((line) => {
-		try {
-			return typeof JSON.parse(line)?.type === "string"
-		} catch {
-			return false
-		}
+// The imported files that hold this session's text, or may hold it: no owner
+// is known, or the owner's transcript is gone and had the same file name.
+function findPossibleFiles({ filePath, ledgerKey, flat }, onDisk, outputs, found) {
+	const baseName = `${path.basename(filePath)}.md`
+	return [...onDisk].filter((name) => {
+		const owner = outputs[name]
+		if (!owner) return name === flat || name.replace(/^src\d+--/, "") === flat
+		if (owner === ledgerKey) return true
+		return !found.has(owner) && (name === baseName || name.endsWith(`--${baseName}`))
 	})
+}
+
+// False for an emptied or damaged transcript, which says nothing about what
+// the session's text should be now.
+function isIntact(jsonlText) {
+	const lines = jsonlText.split("\n").filter((line) => line.trim())
+	try {
+		return lines.map((line) => JSON.parse(line)).some((entry) => typeof entry?.type === "string")
+	} catch {
+		return false
+	}
 }
 
 // Transcripts sit at the top of each import source or one directory down

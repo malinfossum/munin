@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -126,7 +126,7 @@ test("a second import skips unchanged sessions and picks up changed ones", async
 	assert.ok((await readFile(output, "utf8")).includes("a longer altered one"))
 })
 
-test("after a run with a failed session, the next run redoes every session", async (t) => {
+test("after a run with a failed session, the next run redoes only that one", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
 	t.after(() => rm(tmp, { recursive: true, force: true }))
 	const source = path.join(tmp, "source")
@@ -144,7 +144,7 @@ test("after a run with a failed session, the next run redoes every session", asy
 	assert.deepEqual(first, { ...NONE, written: 1, failed: ["blocked.jsonl"] })
 
 	await rm(blocker, { recursive: true })
-	assert.deepEqual(await runImport(config), { ...NONE, written: 2 })
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1, unchanged: 1 })
 })
 
 test("the same relative path in two sources produces two outputs", async (t) => {
@@ -227,13 +227,18 @@ test("a private session put back exactly as it was is imported again", async (t)
 	await utimes(a, modified, modified)
 	await runImport(config)
 	await writeFile(a, PRIVATE, "utf8")
-	await runImport(config)
+	// Another session fails in the same run.
+	await writeFile(a.replace("session", "blocked"), userLine("blocked fact"), "utf8")
+	const blocker = path.join(config.importedDir, "blocked.jsonl.md")
+	await mkdir(blocker)
+	assert.deepEqual((await runImport(config)).failed, ["blocked.jsonl"])
+	await rm(blocker, { recursive: true })
 	assert.deepEqual(await imported(), [])
 
 	await writeFile(a, userLine("a fact"), "utf8")
 	await utimes(a, modified, modified)
-	assert.equal((await runImport(config)).written, 1)
-	assert.deepEqual(await imported(), ["session.jsonl.md"])
+	assert.equal((await runImport(config)).written, 2)
+	assert.deepEqual(await imported(), ["blocked.jsonl.md", "session.jsonl.md"])
 })
 
 test("a private session never deletes a file another session has written since", async (t) => {
@@ -287,7 +292,8 @@ test("a transcript without a readable line keeps its imported file and is report
 	const { config, a, imported } = await makeImport(t)
 	await writeFile(a, userLine("a fact"), "utf8")
 	await runImport(config)
-	for (const damaged of ["", "\0\0\0\0", '{"type":"us', "null"]) {
+	const cutOff = '{"type":"summary"}\n{"type":"user","mess\0\0'
+	for (const damaged of ["", "\0\0\0\0", "null", cutOff]) {
 		await writeFile(a, damaged, "utf8")
 		const stats = await runImport(config)
 		assert.equal(stats.removed, 0)
@@ -313,13 +319,77 @@ test("a private session from an older import loses its file when only it can own
 	await runImport(config)
 	await makeLedgerOld()
 
-	// Found under its old number too.
-	config.importSources.reverse()
 	await writeFile(b, PRIVATE, "utf8")
 	const stats = await runImport(config)
 	assert.equal(stats.removed, 1)
 	assert.deepEqual(stats.kept, [])
 	assert.deepEqual(await imported(), ["my-session.jsonl.md"])
+})
+
+test("a file from an older import is kept and reported under another number", async (t) => {
+	const { config, a, b, imported, makeLedgerOld } = await makeImport(t)
+	await writeFile(b, userLine("fact from b"), "utf8")
+	await runImport(config)
+	await makeLedgerOld()
+	config.importSources.reverse()
+	await writeFile(b, PRIVATE, "utf8")
+	assert.deepEqual((await runImport(config)).kept, ["src1--session.jsonl.md"])
+
+	// Rebuilt without b, the ledger no longer says that b had a file.
+	await rm(path.join(config.importedDir, ".sentinel.json"))
+	await rm(b)
+	config.importSources.reverse()
+	await writeFile(a, userLine("fact from a"), "utf8")
+	await runImport(config)
+	await writeFile(a, PRIVATE, "utf8")
+	const stats = await runImport(config)
+	assert.equal(stats.removed, 1)
+	assert.deepEqual(stats.kept, ["src1--session.jsonl.md"])
+	assert.deepEqual(await imported(), ["src1--session.jsonl.md"])
+})
+
+test("a source folder named like a source number still loses its private file", async (t) => {
+	const { config, a, imported, makeLedgerOld } = await makeImport(t)
+	const numbered = path.join(path.dirname(a), "src1--session.jsonl")
+	await writeFile(numbered, userLine("a fact"), "utf8")
+	await runImport(config)
+	await makeLedgerOld()
+	await writeFile(numbered, "", "utf8")
+	assert.deepEqual((await runImport(config)).kept, ["src1--session.jsonl.md"])
+	await writeFile(numbered, PRIVATE, "utf8")
+	assert.equal((await runImport(config)).removed, 1)
+	assert.deepEqual(await imported(), [])
+})
+
+test("a private session whose transcript moved gets its old file reported", async (t) => {
+	const { config, a, imported } = await makeImport(t)
+	const project = path.join(path.dirname(a), "tea")
+	await mkdir(project)
+	await writeFile(path.join(project, "session.jsonl"), userLine("a fact"), "utf8")
+	await runImport(config)
+	await rename(project, path.join(path.dirname(a), "coffee"))
+	await writeFile(path.join(path.dirname(a), "coffee", "session.jsonl"), PRIVATE, "utf8")
+	const stats = await runImport(config)
+	assert.equal(stats.removed, 0)
+	assert.deepEqual(stats.kept, ["tea--session.jsonl.md"])
+	assert.deepEqual(await imported(), ["tea--session.jsonl.md"])
+})
+
+test("a missing source stops the import before anything changes", async (t) => {
+	const { config, a, imported } = await makeImport(t)
+	await runImport(config)
+	await writeFile(a, userLine("a fact"), "utf8")
+	await rm(config.importSources[1].path, { recursive: true })
+	await assert.rejects(runImport(config), /import source not found or unreadable/)
+	assert.deepEqual(await imported(), [])
+})
+
+test("text left in a temporary file by a stopped import is deleted", async (t) => {
+	const { config } = await makeImport(t)
+	await runImport(config)
+	await writeFile(path.join(config.importedDir, "session.jsonl.md.tmp"), "old text", "utf8")
+	await runImport(config)
+	assert.deepEqual(await readdir(config.importedDir), [".sentinel.json"])
 })
 
 test("files from an older import are kept and reported when the owner is unsure", async (t) => {

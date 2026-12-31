@@ -73,8 +73,8 @@ munin/
   failure a confidently-wrong recall) vs native transcript search ~0/10 — Munin wins, M4 built.
   `munin import` (opt-in `importSources`): user/assistant text only — tool output, tool
   results, and thinking never reach the pipeline — secret-scrub before write, lowest source
-  weight (`importedWeight`, default 0.25), incremental sentinel whose list of finished
-  sessions moves on only after a fully successful run, third-party-words caveat documented in the README. Golden set stays 10/10
+  weight (`importedWeight`, default 0.25), incremental sentinel that lists only the
+  sessions that were imported, third-party-words caveat documented in the README. Golden set stays 10/10
   with imports indexed.
 - **M5 — proactive recall.** ✅ Shipped 2026-07-16 — gates green: tests
   68/68, golden 10/10 (Q8 expectation updated to the decision's post-reorganize home,

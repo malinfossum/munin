@@ -14,7 +14,7 @@ munin import
 munin index
 ```
 
-The text lands in `imported/` in your data folder (`data/imported/` in a checkout). Re-runs are incremental: unchanged sessions are skipped. After a run with a failure, the next one converts every new or changed session again.
+The text lands in `imported/` in your data folder (`data/imported/` in a checkout). Re-runs are incremental: unchanged sessions are skipped. A session that fails is tried again on the next run.
 
 Imported files are named after the project's path, which can hold your username. Search results show that part of the name as `~`, also with `--json`. The file on disk keeps its full name.
 
@@ -25,9 +25,12 @@ Imported files are named after the project's path, which can hold your username.
 
 Then run `munin index`. Until then, the old text stays searchable.
 
-`munin import` keeps the file and names it in a warning when the transcript is empty or damaged, or when an import from Munin 0.8.2 or older could belong to more than one session. Delete the file yourself if it should be gone. A file whose transcript no longer exists is kept without a warning.
+When a session has no text left, but `munin import` can't be sure which file is its own, it keeps the file and names it in a warning. Check the file, and delete it if it should be gone. This happens when the transcript is empty or damaged, when it has moved, or when an import from Munin 0.8.2 or older could belong to more than one session.
 
-If you have changed the order of `importSources`, a session that is written again can get a new file name. Its old file then stays until all its text is private, so delete it yourself if only part of the text should go.
+Two cases give no warning:
+
+- **The transcript no longer exists:** its imported file is kept.
+- **You have added, removed or reordered `importSources`:** a session that is written again can get a new file name, and its old file stays. If only part of the text is marked private, delete the old file yourself.
 
 ## What is imported
 
