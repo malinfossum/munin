@@ -20,17 +20,17 @@ Imported files are named after the project's path, which can hold your username.
 
 ## Removing imported text
 
-- **Mark it private:** put the text in `<private>` tags in the transcript, or remove it there. The next `munin import` writes the session again without it. When no text is left, it deletes the imported file.
+- **Mark it private:** put the text in `<private>` tags in the transcript, or remove it there. Each message needs its own opening and closing tag, inside its text. The next `munin import` writes the session again without it. When no text is left, it deletes the imported file.
 - **Delete the file:** a file you delete from `imported/` stays deleted until its transcript changes or moves. To keep the session out for good, mark it private too.
 
 Then run `munin index`. Until then, the old text stays searchable.
 
-When a session has no text left, but `munin import` can't be sure which file is its own, it keeps the file and names it in a warning. Check the file, and delete it if it should be gone. This happens when the transcript is empty or damaged, when it has moved, or when an import from Munin 0.8.2 or older could belong to more than one session.
+When a session has no text left, but `munin import` can't be sure which file is its own, it keeps the file and names it in a warning. Check the file, and delete it if it should be gone. This happens when the transcript is empty or damaged, when it has moved, or when Munin 0.8.2 or older imported it.
 
 Two cases give no warning:
 
 - **The transcript no longer exists:** its imported file is kept.
-- **You have added, removed or reordered `importSources`:** a session that is written again can get a new file name, and its old file stays. If only part of the text is marked private, delete the old file yourself.
+- **You have moved the transcript, or added, removed or reordered `importSources`:** a session that is written again can get a new file name, and its old file stays. If only part of the text is marked private, delete the old file yourself.
 
 ## What is imported
 
