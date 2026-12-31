@@ -23,16 +23,17 @@ Imported files are named after the project's path, which can hold your username.
 `munin import` never deletes an imported file, because it can be the only copy left. You remove text in one of two ways:
 
 - **Part of a session:** put the text in `<private>` tags in the transcript, or remove it there. Each message needs its own opening and closing tag, inside its text. The next `munin import` writes the session again without it.
-- **A whole session:** mark all of its text private and run `munin import`. It names the old file in a warning, and you delete that file from `imported/`. If you only delete the file, it can come back, for example when the transcript changes.
+- **A whole session:** mark all of its text private and run `munin import`. It names the old file in a warning, and you delete that file from `imported/`. If you only delete the file, it can come back, for example when the transcript changes. The warning shows the part of the name that can hold your username as `~`, so find the file by the session ID at the end.
 
 Then run `munin index`. Until then, the old text stays searchable.
 
-The warning comes back on every import until the file is gone. An empty or damaged transcript gives the same warning, so check the file before you delete it. The warning goes by the transcript's file name, so it can also name the file of another session with the same name.
+The warning comes back on every import until the file is gone. A transcript that is empty, or damaged so that no message can be read, gives the same warning. Check the file before you delete it. The warning goes by the transcript's file name. Claude Code names transcripts by session ID, so a match is a copy of the same session. If you name transcripts yourself, it can also be another session, and a file you delete by mistake is not written again until its transcript changes.
 
-Three cases give no warning:
+Four cases give no warning:
 
 - **The transcript no longer exists:** its imported file stays.
 - **You have removed its folder from `importSources`:** the transcript is no longer read, so its imported file stays.
+- **You have renamed the transcript:** its old file keeps the old name and stays.
 - **You have moved the transcript, or added, removed or reordered `importSources`:** a session that is written again can get a new file name, and its old file stays. If only part of the text is marked private, delete the old file yourself.
 
 ## What is imported
