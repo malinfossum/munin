@@ -27,9 +27,10 @@ Then run `munin index`. Until then, the old text stays searchable.
 
 When a session has no text left, but `munin import` can't be sure which file is its own, it keeps the file and names it in a warning. Check the file, and delete it if it should be gone. This happens when the transcript is empty or damaged, when it has moved, or when Munin 0.8.2 or older imported it.
 
-Two cases give no warning:
+Three cases give no warning:
 
 - **The transcript no longer exists:** its imported file is kept.
+- **You have removed its folder from `importSources`:** the transcript is no longer read, so its imported file stays until you delete it.
 - **You have moved the transcript, or added, removed or reordered `importSources`:** a session that is written again can get a new file name, and its old file stays. If only part of the text is marked private, delete the old file yourself.
 
 ## What is imported

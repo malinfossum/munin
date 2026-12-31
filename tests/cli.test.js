@@ -155,7 +155,7 @@ test("import says which files it deleted and which it kept", async (t) => {
 	const { code, stdout, stderr } = await munin(home, "import")
 	assert.equal(code, 0, stderr)
 	assert.match(stdout, /Deleted 1 imported file/)
-	assert.match(stderr, /tea--damaged\.jsonl\.md/)
+	assert.match(stderr, /Check it in .*imported, .*: tea--damaged\.jsonl\.md/)
 	assert.ok(!stderr.includes("hidden"))
 })
 

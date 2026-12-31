@@ -97,7 +97,7 @@ async function runImportCommand() {
 	}
 	for (const name of stats.kept) {
 		console.warn(
-			`warning: kept, may hold text its session no longer has. Check it, and delete it if so: ${hideHome(name)}`
+			`warning: kept, may hold text its session no longer has. Check it in ${hideHome(config.importedDir)}, and delete it if so: ${hideHome(name)}`
 		)
 	}
 	console.log(

@@ -276,6 +276,29 @@ test("a run with a failure still saves which session wrote which file", async (t
 	assert.ok((await text("session.jsonl.md")).includes("a newer fact from b"))
 })
 
+test("a file changes hands only after the ledger has dropped its old owner", async (t) => {
+	const { config, a, b, imported, text } = await makeImport(t)
+	await writeFile(a, userLine("fact from a"), "utf8")
+	await writeFile(b, userLine("fact from b"), "utf8")
+	await runImport(config)
+
+	// In the new order, b writes to the name a had. A folder in the way keeps
+	// the ledger as it was, like a run stopped before the end.
+	config.importSources.reverse()
+	await writeFile(b, userLine("a newer fact from b"), "utf8")
+	const blocker = path.join(config.importedDir, ".sentinel.json.tmp")
+	await mkdir(blocker)
+	await assert.rejects(runImport(config))
+	assert.ok((await text("session.jsonl.md")).includes("fact from a"))
+
+	await rm(blocker, { recursive: true })
+	await runImport(config)
+	assert.ok((await text("session.jsonl.md")).includes("a newer fact from b"))
+	await writeFile(a, PRIVATE, "utf8")
+	assert.equal((await runImport(config)).removed, 0)
+	assert.ok((await imported()).includes("session.jsonl.md"))
+})
+
 test("a transcript in two overlapping sources loses both files when it becomes private", async (t) => {
 	const { config, a, imported } = await makeImport(t)
 	config.importSources[1] = { path: path.dirname(path.dirname(a)) }

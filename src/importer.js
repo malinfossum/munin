@@ -109,6 +109,12 @@ export async function runImport(config) {
 			}
 			const outPath = path.join(config.importedDir, outName)
 			await writeFile(`${outPath}.tmp`, markdown, "utf8")
+			// Saved before the file changes hands: after a stopped run, the old
+			// owner must not be able to delete it.
+			if (outputs[outName] && outputs[outName] !== ledgerKey) {
+				delete outputs[outName]
+				await saveSentinel(sentinelPath, previous, outputs)
+			}
 			await rename(`${outPath}.tmp`, outPath)
 			outputs[outName] = ledgerKey
 			files[ledgerKey] = { size, mtimeMs }
@@ -124,13 +130,7 @@ export async function runImport(config) {
 	stats.kept = [...onDisk].filter((name) =>
 		emptied.some((session) => mayHoldText(name, session, outputs[name], found))
 	)
-	const importedAt = new Date().toISOString()
-	await writeFile(
-		`${sentinelPath}.tmp`,
-		JSON.stringify({ importedAt, files, outputs }, null, "\t"),
-		"utf8"
-	)
-	await rename(`${sentinelPath}.tmp`, sentinelPath)
+	await saveSentinel(sentinelPath, files, outputs)
 	return stats
 }
 
@@ -192,6 +192,16 @@ async function findTranscripts(dir) {
 		}
 	}
 	return found
+}
+
+async function saveSentinel(sentinelPath, files, outputs) {
+	const importedAt = new Date().toISOString()
+	await writeFile(
+		`${sentinelPath}.tmp`,
+		JSON.stringify({ importedAt, files, outputs }, null, "\t"),
+		"utf8"
+	)
+	await rename(`${sentinelPath}.tmp`, sentinelPath)
 }
 
 async function readSentinel(sentinelPath) {
