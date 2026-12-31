@@ -141,6 +141,20 @@ test("import and search show the home folder in a project name as ~", async (t) 
 	}
 })
 
+test("import names the file of a session without text left, and its folder", async (t) => {
+	const home = await makeHome(t, { importSources: ["~/projects"] })
+	const project = path.join(home.home, "projects", "tea")
+	await mkdir(project, { recursive: true })
+	const turn = (content) => JSON.stringify({ type: "user", message: { content } })
+	await writeFile(path.join(project, "hidden.jsonl"), turn("Tea is ready"))
+	await munin(home, "import")
+
+	await writeFile(path.join(project, "hidden.jsonl"), turn("<private>Tea</private>"))
+	const { code, stderr } = await munin(home, "import")
+	assert.equal(code, 0, stderr)
+	assert.match(stderr, /no text left.*[\\/]imported.*: tea--hidden\.jsonl\.md/)
+})
+
 test("replaced model files make search ask for a new index", async (t) => {
 	const home = await makeHome(t, {})
 	assert.match((await munin(home, "index")).stdout, /1 embedded, 0 reused/)

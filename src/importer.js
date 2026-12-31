@@ -33,7 +33,7 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 		} catch {
 			continue
 		}
-		if (entry.type !== "user" && entry.type !== "assistant") continue
+		if (entry?.type !== "user" && entry?.type !== "assistant") continue
 		if (entry.isSidechain === true || entry.isMeta === true) continue
 		// Without the NULs of pasted UTF-16, so tags and secrets are recognized.
 		const content = extractText(entry.message?.content).replaceAll("\0", "")
@@ -56,6 +56,7 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 // One-time-with-resume import: unchanged files (per the sentinel) are
 // skipped; the sentinel is rewritten only after a fully successful run,
 // so a crashed import redoes its work instead of half-counting it.
+// Imported files are never deleted, since one can be the only copy left.
 export async function runImport(config) {
 	if (config.importSources.length === 0) {
 		throw new Error(
@@ -66,7 +67,9 @@ export async function runImport(config) {
 	const sentinelPath = path.join(config.importedDir, SENTINEL)
 	const previous = await readSentinel(sentinelPath)
 	const files = { ...previous }
-	const stats = { written: 0, skipped: 0, unchanged: 0, failed: [] }
+	const stats = { written: 0, skipped: 0, unchanged: 0, kept: [], failed: [] }
+	const writtenNames = new Set()
+	const emptiedNames = new Set()
 
 	for (const [sourceIndex, source] of config.importSources.entries()) {
 		let transcripts
@@ -90,16 +93,17 @@ export async function runImport(config) {
 					name: path.basename(filePath, ".jsonl").slice(0, 8),
 				})
 				if (!markdown) {
+					delete files[ledgerKey]
+					emptiedNames.add(`${path.basename(filePath)}.md`)
 					stats.skipped++
 					continue
 				}
 				const flat = `${relPath.replaceAll("/", "--")}.md`
-				const outPath = path.join(
-					config.importedDir,
-					sourceIndex === 0 ? flat : `src${sourceIndex}--${flat}`
-				)
+				const outName = sourceIndex === 0 ? flat : `src${sourceIndex}--${flat}`
+				const outPath = path.join(config.importedDir, outName)
 				await writeFile(`${outPath}.tmp`, markdown, "utf8")
 				await rename(`${outPath}.tmp`, outPath)
+				writtenNames.add(outName)
 				files[ledgerKey] = { size, mtimeMs }
 				stats.written++
 			} catch {
@@ -107,6 +111,13 @@ export async function runImport(config) {
 			}
 		}
 	}
+	// Matched on the transcript's own name, which stays the same when its folder
+	// moves or the sources change order.
+	stats.kept = (await readdir(config.importedDir)).filter(
+		(name) =>
+			!writtenNames.has(name) &&
+			[...emptiedNames].some((emptied) => name === emptied || name.endsWith(`--${emptied}`))
+	)
 	if (stats.failed.length === 0) {
 		await writeFile(
 			`${sentinelPath}.tmp`,

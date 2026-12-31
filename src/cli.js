@@ -95,6 +95,11 @@ async function runImportCommand() {
 	for (const failedPath of stats.failed) {
 		console.warn(`warning: failed to import: ${hideHome(failedPath)}`)
 	}
+	for (const name of stats.kept) {
+		console.warn(
+			`warning: a session has no text left, but its old file may still hold some. Check it in ${hideHome(config.importedDir)}, and delete it if the text should be gone: ${hideHome(name)}`
+		)
+	}
 	console.log(
 		`Imported ${stats.written} sessions (${stats.unchanged} unchanged, ${stats.skipped} empty, ${stats.failed.length} failed).`
 	)

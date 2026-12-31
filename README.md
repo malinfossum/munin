@@ -64,7 +64,7 @@ Wrap anything you never want indexed in `<private>` tags, in a memory file or in
 Rent goes to <private>the landlord's account</private> on the 1st.
 ```
 
-The block is dropped before chunking, so it never reaches the index, search results or proactive recall. An unclosed `<private>` drops everything after it.
+The block is dropped before chunking, so it never reaches the index, search results or proactive recall. An unclosed `<private>` drops everything after it in that file or message.
 
 ---
 
