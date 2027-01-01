@@ -144,9 +144,20 @@ test("import and search show the home folder in a project name as ~", async (t) 
 	await munin(home, "index")
 	for (const args of [["tea"], ["tea", "--json"]]) {
 		const { stdout } = await munin(home, "search", ...args)
-		assert.match(stdout, /~-code--[0-9a-f]{8}--good\.jsonl\.md/)
+		assert.match(stdout, /[0-9a-f]{8}--~-code--good\.jsonl\.md/)
 		assert.ok(!stdout.includes(dashed))
 	}
+})
+
+// The index skips names that start with a dot.
+test("a session from a folder that starts with a dot can be found", async (t) => {
+	const home = await makeHome(t, { importSources: ["~/.sessions"], minScore: 0 })
+	await mkdir(path.join(home.home, ".sessions"))
+	const turn = { type: "user", message: { content: "Coffee is ready" } }
+	await writeFile(path.join(home.home, ".sessions", "abc.jsonl"), JSON.stringify(turn))
+	await munin(home, "import")
+	await munin(home, "index")
+	assert.match((await munin(home, "search", "coffee")).stdout, /abc\.jsonl\.md/)
 })
 
 test("import names the file of a session without text left, and its folder", async (t) => {
@@ -160,7 +171,7 @@ test("import names the file of a session without text left, and its folder", asy
 	await writeFile(path.join(project, "hidden.jsonl"), turn("<private>Tea</private>"))
 	const { code, stderr } = await munin(home, "import")
 	assert.equal(code, 0, stderr)
-	assert.match(stderr, /no text left.*[\\/]imported.*: tea--[0-9a-f]{8}--hidden\.jsonl\.md/)
+	assert.match(stderr, /no text left.*[\\/]imported.*: [0-9a-f]{8}--tea--hidden\.jsonl\.md/)
 })
 
 test("replaced model files make search ask for a new index", async (t) => {

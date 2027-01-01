@@ -105,27 +105,40 @@ test("NUL characters are dropped from imported text", () => {
 const NONE = { written: 0, skipped: 0, unchanged: 0, kept: [], replaced: [], failed: [] }
 const nameOf = async (transcript) => importedName(await realpath(transcript))
 
-test("an imported file's name comes from its transcript's path, without the username", () => {
+test("an imported file's name comes from its transcript's path", () => {
 	// A new rule gives every session a second file, so the name is spelled out.
+	const name = importedName("/home/kari/.claude/projects/-home-kari-tea/abc.jsonl", ["kari"])
+	assert.equal(name, "6d6cad77---home-kari-tea--abc.jsonl.md")
+})
+
+test("an imported file's name gives no way to confirm a username", () => {
+	for (const folder of ["/home/NAME/.claude/projects/tea", "/mnt/backup/NAME/tea", "/home/NAME"]) {
+		const nameFor = (user) => importedName(`${folder.replace("NAME", user)}/abc.jsonl`, ["kari"])
+		assert.equal(nameFor("kari"), nameFor("Kari"))
+		assert.ok(!nameFor("kari").includes("kari"))
+	}
 	assert.equal(
-		importedName("/home/kari/.claude/projects/-home-kari-tea/abc.jsonl", "/home/kari"),
-		"-home-kari-tea--00f67c1e--abc.jsonl.md"
-	)
-	assert.equal(
-		importedName("/home/kari/.claude/projects/tea/abc.jsonl", "/home/kari"),
-		importedName("/home/ola/.claude/projects/tea/abc.jsonl", "/home/ola")
+		importedName("/home/kari/tea/abc.jsonl", ["kari"]),
+		importedName("/home/ola/tea/abc.jsonl", ["ola"])
 	)
 })
 
 test("long folder names are cut, and still give different files", () => {
 	const session = "4cebeb11-c46e-439c-a729-683256ba6c7b.jsonl"
-	const [one, two] = ["one", "two"].map((end) =>
-		importedName(`/p/${"x".repeat(240)}${end}/${session}`)
-	)
-	assert.notEqual(one, two)
-	// 255 is the limit for a file name, and the write adds ".tmp".
-	assert.ok(`${one}.tmp`.length <= 255)
-	assert.ok(one.endsWith(`--${session}.md`))
+	for (const [letter, transcript] of [
+		["x", session],
+		["å", session],
+		["🍵", session],
+		["x", `${"y".repeat(100)}.jsonl`],
+	]) {
+		const [one, two] = ["one", "two"].map((end) =>
+			importedName(`/p/${letter.repeat(240)}${end}/${transcript}`, [])
+		)
+		assert.notEqual(one, two)
+		// Linux allows 255 bytes, and the write adds ".tmp".
+		assert.ok(Buffer.byteLength(`${one}.tmp`) <= 255)
+		assert.ok(one.endsWith(`${letter}--${transcript}.md`))
+	}
 })
 
 test("a second import skips unchanged sessions and picks up changed ones", async (t) => {
@@ -296,7 +309,7 @@ test("a session found through two overlapping sources gets one file", async (t) 
 	const { config, a } = await makeImport(t)
 	await writeFile(a, userLine("a fact"), "utf8")
 	config.importSources = [{ path: path.dirname(path.dirname(a)) }, { path: path.dirname(a) }]
-	await runImport(config)
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
 	const outputs = (await readdir(config.importedDir)).filter((name) => name.endsWith(".md"))
 	assert.deepEqual(outputs, [await nameOf(a)])
 })
@@ -325,6 +338,27 @@ test("an old file is reported once its session has a file with the new name", as
 	await writeFile(a, userLine("a fact again"), "utf8")
 	await rm(old)
 	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
+})
+
+test("an old file is not reported while a namesake still depends on one", async (t) => {
+	const { config, a, b } = await makeImport(t)
+	await writeFile(a, userLine("fact from a"), "utf8")
+	await writeFile(b, userLine("fact from b"), "utf8")
+	await runImport(config)
+	const old = ["session.jsonl.md", "src1--session.jsonl.md"]
+	await rename(
+		path.join(config.importedDir, await nameOf(a)),
+		path.join(config.importedDir, old[0])
+	)
+	await rename(
+		path.join(config.importedDir, await nameOf(b)),
+		path.join(config.importedDir, old[1])
+	)
+
+	await writeFile(a, userLine("a newer fact from a"), "utf8")
+	assert.deepEqual((await runImport(config)).replaced, [])
+	await writeFile(b, userLine("a newer fact from b"), "utf8")
+	assert.deepEqual((await runImport(config)).replaced.sort(), old)
 })
 
 test("a private session put back exactly as it was is imported again", async (t) => {

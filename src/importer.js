@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto"
 import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { hideHome } from "./config.js"
+import { homeFolderNames } from "./config.js"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
 const SENTINEL = ".sentinel.json"
-// File names stop at 255 characters. This leaves room for the hash, a session
-// ID and ".tmp".
-const MAX_FOLDER_LENGTH = 180
+// Linux stops at 255 bytes, Windows and macOS at 255 characters.
+const MAX_NAME_BYTES = 255
 
 // Proactive-recall injections land in transcripts; importing them back would
 // let injected chunks boost their own future ranking (spec M5: no
@@ -59,18 +58,32 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 }
 
 // One transcript always gets the same name, however the sources are ordered.
-// The hash covers only what the name leaves out: the path above the folder, and
-// the end of a long folder name. The home folder is masked first, so the hash
-// can't be used to confirm a guessed username.
-export function importedName(filePath, home) {
-	const folderPath = path.dirname(filePath)
-	const folder = path.basename(folderPath)
-	const above = hideHome(path.dirname(folderPath).replaceAll("\\", "/"), home)
+// The hash covers what the name leaves out: the path above the folder, and the
+// end of a long folder name. It comes first because the index skips names that
+// start with a dot. The username is masked wherever it is a whole folder name:
+// nothing could hide it in the output later, and a hash can confirm a guess.
+export function importedName(filePath, userNames = homeFolderNames()) {
+	const mask = (part) => (userNames.includes(part.toLowerCase()) ? "~" : part)
+	const transcriptName = path.basename(filePath)
+	const folder = mask(path.basename(path.dirname(filePath)))
+	const above = path
+		.normalize(path.dirname(path.dirname(filePath)))
+		.split(path.sep)
+		.map(mask)
+		.join("/")
+	const nameWith = (hash, shown) => `${hash}--${shown}--${transcriptName}.md`
+	const taken = Buffer.byteLength(`${nameWith("12345678", "")}.tmp`)
+	const shown = cutToBytes(folder, Math.max(0, MAX_NAME_BYTES - taken))
 	const hash = createHash("sha256")
-		.update(JSON.stringify([above, folder.slice(MAX_FOLDER_LENGTH)]))
+		.update(JSON.stringify([above, folder.slice(shown.length)]))
 		.digest("hex")
 		.slice(0, 8)
-	return `${folder.slice(0, MAX_FOLDER_LENGTH)}--${hash}--${path.basename(filePath)}.md`
+	return nameWith(hash, shown)
+}
+
+function cutToBytes(text, maxBytes) {
+	// "stream" leaves out a character that was cut in half.
+	return new TextDecoder().decode(Buffer.from(text).subarray(0, maxBytes), { stream: true })
 }
 
 // One-time-with-resume import: unchanged files (per the sentinel) are
@@ -91,12 +104,14 @@ export async function runImport(config) {
 	// Imported name to transcript name, for the sessions that still have text.
 	const current = new Map()
 	const emptied = new Set()
+	const seen = new Set()
 
 	for (const source of config.importSources) {
 		let transcripts
 		let realSource
 		try {
-			realSource = await realpath(source.path)
+			// Some virtual drives can be read but not resolved.
+			realSource = await realpath(source.path).catch(() => path.resolve(source.path))
 			transcripts = await findTranscripts(source.path)
 		} catch {
 			throw new Error(`import source not found or unreadable: ${source.path}`)
@@ -106,6 +121,9 @@ export async function runImport(config) {
 			const relPath = path.relative(source.path, filePath).replaceAll("\\", "/")
 			const transcriptName = path.basename(filePath)
 			const outName = importedName(path.join(realSource, path.relative(source.path, filePath)))
+			// Overlapping sources find the same transcript twice.
+			if (seen.has(outName)) continue
+			seen.add(outName)
 			current.set(outName, transcriptName)
 			try {
 				const { size, mtimeMs } = await stat(filePath)
@@ -136,7 +154,9 @@ export async function runImport(config) {
 	// Files from an older Munin, or from before a transcript moved, have another
 	// name. They are matched on the transcript's own name, which stays the same.
 	const onDisk = new Set(await readdir(config.importedDir))
-	const replaced = new Set([...current].filter(([name]) => onDisk.has(name)).map(([, own]) => own))
+	const replaced = new Set(current.values())
+	// Without a file of its own yet, a session can still depend on an old one.
+	for (const [name, own] of current) if (!onDisk.has(name)) replaced.delete(own)
 	for (const name of onDisk) {
 		if (current.has(name)) continue
 		if (isFileOf(name, emptied)) stats.kept.push(name)

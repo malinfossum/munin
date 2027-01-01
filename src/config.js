@@ -211,6 +211,13 @@ export function hideHome(text, home = orNull(homedir)) {
 		.reduce(hideFolder, text)
 }
 
+// The home folder's own name is usually the username. A linked home can have two.
+export function homeFolderNames(home = orNull(homedir)) {
+	if (!home) return []
+	const real = orNull(() => realpathSync.native(home)) ?? home
+	return [home, real].map((folder) => path.basename(folder).toLowerCase()).filter(Boolean)
+}
+
 function hideFolder(text, folder) {
 	// A home that is a drive or filesystem root names nobody.
 	if (folder === "" || /^[a-z]:$/i.test(folder)) return text
