@@ -161,7 +161,8 @@ test("import hides the username in a folder outside the home folder", async (t) 
 	const imported = path.join(home.app, "data", "imported")
 	await mkdir(imported, { recursive: true })
 	const turn = { type: "user", message: { content: "Tea is ready" } }
-	for (const folder of [user, `old-${user}`]) {
+	// The last one starts like a new name: 8 characters that can be hex, and two dashes.
+	for (const folder of [user, `old-${user}`, `20260514--${user}`]) {
 		await mkdir(path.join(backup, folder), { recursive: true })
 		await writeFile(path.join(backup, folder, "abc.jsonl"), JSON.stringify(turn))
 		await writeFile(path.join(imported, `${folder}--abc.jsonl.md`), "# Old\n")
@@ -169,17 +170,19 @@ test("import hides the username in a folder outside the home folder", async (t) 
 	const first = await munin(home, "import")
 	assert.match(first.stderr, /: ~--abc\.jsonl\.md/)
 	assert.match(first.stderr, /: old-~--abc\.jsonl\.md/)
+	assert.match(first.stderr, /: 20260514--~--abc\.jsonl\.md/)
 	assert.ok(!first.stderr.includes(user), first.stderr)
 
 	await rm(path.join(imported, ".sentinel.json"))
 	for (const name of await readdir(imported)) {
-		if (!/^[0-9a-f]{8}--/.test(name)) continue
+		if (!/^[0-9a-f]{8}--abc/.test(name)) continue
 		await rm(path.join(imported, name))
 		await mkdir(path.join(imported, name))
 	}
 	const failed = await munin(home, "import")
 	assert.match(failed.stderr, /failed to import: ~\/abc\.jsonl/)
 	assert.match(failed.stderr, /failed to import: old-~\/abc\.jsonl/)
+	assert.match(failed.stderr, /failed to import: 20260514--~\/abc\.jsonl/)
 	assert.ok(!failed.stderr.includes(user), failed.stderr)
 })
 

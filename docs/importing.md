@@ -36,7 +36,7 @@ Four cases give no warning:
 - **The transcript no longer exists:** its imported file stays.
 - **You have removed its folder from `importSources`:** the transcript is no longer read, so its imported file stays.
 - **You have renamed the transcript:** its old file keeps the old name and stays.
-- **You moved the transcript, or changed `importSources`, with Munin 0.8.2 or older:** a session can have two old files, and the older one can hold text you have since marked private. There is no warning until the session is written again. To find them all, delete `.sentinel.json` in `imported/` and run `munin import`: every session gets a file with the new name, and the old ones are named.
+- **You moved the transcript, or changed `importSources`, with Munin 0.8.2 or older:** a session can have two old files, and the older one can hold text you have since marked private. There is no warning until the session is written again. To find them, delete `.sentinel.json` in `imported/` and run `munin import`. Every session whose transcript is still in one of your `importSources` and has text left gets a file with the new name, and its old files are named. The three cases above still give no warning.
 
 ### Old files with another name
 

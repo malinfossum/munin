@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import {
 	mkdir,
 	mkdtemp,
@@ -10,6 +11,7 @@ import {
 	utimes,
 	writeFile,
 } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -142,6 +144,43 @@ test("the key is made once, and a damaged one stops the import", async (t) => {
 	await saveKey(config.importedDir, key.slice(1))
 	await assert.rejects(runImport(config), /\.key is damaged/)
 	assert.equal(await readKey(), key.slice(1))
+})
+
+test("a first import that is cut off while it saves the key does not block the next one", async (t) => {
+	const { config, a } = await makeImport(t)
+	await rm(config.importedDir, { recursive: true })
+	await writeFile(a, userLine("a fact"), "utf8")
+	// A full disk: the file is made, but nothing gets into it.
+	const full = t.mock.method(fs.promises, "writeFile", async (file, _data, options) => {
+		await (await fs.promises.open(file, options?.flag ?? "w")).close()
+		throw Object.assign(new Error("no space left"), { code: "ENOSPC" })
+	})
+	syncBuiltinESMExports()
+	t.after(() => syncBuiltinESMExports())
+	await assert.rejects(runImport(config), { code: "ENOSPC" })
+	full.mock.restore()
+	syncBuiltinESMExports()
+
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
+	const left = (await readdir(config.importedDir)).filter((name) => name.startsWith(".key"))
+	assert.deepEqual(left, [".key"])
+})
+
+// Some drives, such as exFAT, have no hard links.
+test("the key is also saved on a drive without links", async (t) => {
+	const { config } = await makeImport(t)
+	const keyPath = path.join(config.importedDir, "new.key")
+	t.mock.method(fs.promises, "link", async () => {
+		throw Object.assign(new Error("not supported"), { code: "EPERM" })
+	})
+	syncBuiltinESMExports()
+	t.after(() => {
+		t.mock.restoreAll()
+		syncBuiltinESMExports()
+	})
+	const key = await readOrMakeKey(keyPath)
+	assert.match(key, /^[0-9a-f]{64}$/)
+	assert.equal(await readOrMakeKey(keyPath), key)
 })
 
 test("two first imports at once share one key", async (t) => {

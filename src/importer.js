@@ -1,7 +1,18 @@
 import { createHmac, randomBytes } from "node:crypto"
-import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
+import { constants } from "node:fs"
+import {
+	copyFile,
+	link,
+	mkdir,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises"
 import path from "node:path"
-import { setTimeout } from "node:timers/promises"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
 const SENTINEL = ".sentinel.json"
@@ -181,19 +192,42 @@ async function findTranscripts(dir) {
 // Kept apart from the ledger, which can be deleted to import everything again.
 // A new key gives every session a new name, so a damaged one is never replaced.
 export async function readOrMakeKey(keyPath) {
-	for (let tries = 0; tries < 20; tries++) {
-		try {
-			const key = randomBytes(32).toString("hex")
-			await writeFile(keyPath, key, { flag: "wx" })
-			return key
-		} catch (error) {
-			if (error.code !== "EEXIST") throw error
-		}
-		const saved = (await readFile(keyPath, "utf8")).trim()
-		if (/^[0-9a-f]{64}$/.test(saved)) return saved
-		// Another import can be writing it right now.
-		await setTimeout(25)
+	const saved = await readKey(keyPath)
+	if (saved) return saved
+	// Saved in full under another name first, so a run that is cut off leaves no damaged key.
+	const tempPath = `${keyPath}.${randomBytes(4).toString("hex")}.tmp`
+	try {
+		await writeFile(tempPath, randomBytes(32).toString("hex"), { flush: true })
+		await publish(tempPath, keyPath)
+	} catch (error) {
+		// Another import was faster, so its key counts.
+		if (error.code !== "EEXIST") throw error
+	} finally {
+		await rm(tempPath, { force: true }).catch(() => {})
 	}
+	return readKey(keyPath)
+}
+
+// Unlike rename, neither of these replaces a file that is already there.
+async function publish(tempPath, filePath) {
+	try {
+		await link(tempPath, filePath)
+	} catch (error) {
+		if (error.code === "EEXIST") throw error
+		// Some drives, such as exFAT, have no links.
+		await copyFile(tempPath, filePath, constants.COPYFILE_EXCL)
+	}
+}
+
+async function readKey(keyPath) {
+	let saved
+	try {
+		saved = (await readFile(keyPath, "utf8")).trim()
+	} catch (error) {
+		if (error.code === "ENOENT") return null
+		throw error
+	}
+	if (/^[0-9a-f]{64}$/.test(saved)) return saved
 	throw new Error(
 		`${keyPath} is damaged. Restore it, or delete it to get a new one. Sessions then get new names.`
 	)
