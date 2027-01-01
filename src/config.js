@@ -200,15 +200,54 @@ function orNull(read) {
 // rewrite slashes and Windows ignores case, so both may differ from homedir().
 // They also follow links, so the folder behind a linked home is hidden too.
 export function hideHome(text, home = orNull(homedir)) {
+	return homeFolders(home).reduce(hideFolder, text)
+}
+
+// For a name that holds only a part of a path, such as "backup/kari". There is
+// no home folder to find in it, so every word that starts with the username counts.
+export function hideUserName(text, home = orNull(homedir)) {
+	return (
+		homeFolders(home)
+			.filter(hasNeighborsToHide)
+			.map((folder) => path.posix.basename(folder))
+			.flatMap((name) => [name, dashed(name)])
+			// A name without a-z or 0-9 is only dashes, and those are everywhere.
+			.filter((name) => /[^-]/.test(name))
+			.sort((a, b) => b.length - a.length)
+			.map(escapeRegExp)
+			.reduce(
+				(from, name) => from.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name}`, "giu"), "~"),
+				text
+			)
+	)
+}
+
+// The home folder and, when it is a link, the folder behind it.
+function homeFolders(home) {
 	// A container user without an account entry has no home folder to hide.
-	if (!home) return text
+	if (!home) return []
 	const real = orNull(() => realpathSync.native(home)) ?? home
 	// Longest first: with "kari" before "kari-nordmann", the rest of the longer
 	// name would stay readable. Spare slashes must not count as length.
 	return [real, home]
 		.map((folder) => folder.replace(/[\\/]+$/, "").replace(/[\\/]+/g, "/"))
 		.sort((a, b) => b.length - a.length)
-		.reduce(hideFolder, text)
+}
+
+// "kari-old" and "karianne" are other folders than "kari", but they can hold the
+// username too. Directly under the root ("/app") the neighbors are ordinary folders.
+function hasNeighborsToHide(folder) {
+	return folder.slice(0, Math.max(0, folder.lastIndexOf("/"))).includes("/")
+}
+
+// Claude Code names a project folder after its path, with a dash for every
+// character that is not a letter or digit.
+function dashed(text) {
+	return text.replace(/[^a-z0-9]/gi, "-")
+}
+
+function escapeRegExp(text) {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 function hideFolder(text, folder) {
@@ -217,10 +256,8 @@ function hideFolder(text, folder) {
 	const nameStart = folder.lastIndexOf("/") + 1
 	const parent = folder.slice(0, nameStart)
 	const name = folder.slice(nameStart)
-	// "kari-old" and "karianne" are other folders, but they can hold the username
-	// too, so the name is hidden and the path stays true. Directly under the root
-	// ("/app") the neighbors are ordinary folders and stay as they are.
-	const hideNeighbors = parent.slice(0, -1).includes("/")
+	// Only the name is hidden in a neighbor, so the path stays true.
+	const hideNeighbors = hasNeighborsToHide(folder)
 
 	const hide = (from, { toPattern, notBefore, nameGoesOn }) =>
 		from.replace(
@@ -235,17 +272,16 @@ function hideFolder(text, folder) {
 		)
 
 	const hidden = hide(text, {
-		toPattern: (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "[\\\\/]+"),
+		toPattern: (part) => escapeRegExp(part).replaceAll("/", "[\\\\/]+"),
 		notBefore: "[\\p{L}\\p{N}_-]",
 		// Dots need more of the name after them, because "kari." can end a sentence.
 		nameGoesOn: "\\.*[\\p{L}\\p{N}_-]",
 	})
 	// "-app" would match inside ordinary file names.
 	if (parent.length <= 1) return hidden
-	// Claude Code names a project folder after its path, with a dash for every
-	// character that is not a letter or digit, and imported files keep that name.
+	// Imported files from Munin 0.8.2 and older keep the project folder's name.
 	return hide(hidden, {
-		toPattern: (part) => part.replace(/[^a-z0-9]/gi, "-"),
+		toPattern: dashed,
 		notBefore: "[\\p{L}\\p{N}]",
 		nameGoesOn: "[\\p{L}\\p{N}]",
 	})

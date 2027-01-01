@@ -7,6 +7,7 @@ import test from "node:test"
 import {
 	fingerprintModel,
 	hideHome,
+	hideUserName,
 	loadConfig,
 	normalizeImportSource,
 	normalizeSource,
@@ -394,6 +395,23 @@ test("hideHome hides the home folder in a dashed project name", () => {
 	assert.equal(hideHome("stay-at-home-kari", "/home/kari"), "stay-at-home-kari")
 })
 
+// For names that hold only a part of a path, such as "backup/kari".
+test("hideUserName hides the home folder's own name at the start of a word", () => {
+	const hide = (text) => hideUserName(text, "/home/kari")
+	assert.equal(hide("kari/a"), "~/a")
+	assert.equal(hide("src1--backup-Kari"), "src1--backup-~")
+	assert.equal(hide(".kari-old"), ".~-old")
+	assert.equal(hide("karianne"), "~anne")
+	assert.equal(hide("sakari"), "sakari")
+	assert.equal(hideUserName("kari.n/a", "C:\\Users\\Kari.N"), "~/a")
+	// Claude Code writes a dash for every character that is not a letter or digit.
+	assert.equal(hideUserName("D--backup-Kari-N-tea", "C:\\Users\\Kari.N"), "D--backup-~-tea")
+	assert.equal(hideUserName("-mnt-k-re-tea", "/home/kåre"), "-mnt-~-tea")
+	assert.equal(hideUserName("-mnt--tea", "/home/李明"), "-mnt--tea")
+	// As in hideHome, a home directly under the root names nobody.
+	assert.equal(hideUserName("application", "/app"), "application")
+})
+
 // Libraries follow links, so an error can name the folder behind a linked home.
 test("hideHome also hides the folder a linked home points to", async (t) => {
 	const dir = await realpath(await makeConfigDir(t))
@@ -405,6 +423,15 @@ test("hideHome also hides the folder a linked home points to", async (t) => {
 		hideHome(`${path.join(real, "m")} and ${path.join(home, "m")}`, home),
 		`~${path.sep}m and ~${path.sep}m`
 	)
+})
+
+test("hideUserName hides the longer name first, also when its path is shorter", async (t) => {
+	const dir = await realpath(await makeConfigDir(t))
+	const real = path.join(dir, "a-long-folder-name", "kari")
+	const home = path.join(dir, "kari-nordmann")
+	await mkdir(real, { recursive: true })
+	await symlink(real, home, "junction")
+	assert.equal(hideUserName("old-kari-nordmann-tea", home), "old-~-tea")
 })
 
 // Hiding "kari" first would leave the rest of "kari-nordmann" readable.

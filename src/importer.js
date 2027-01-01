@@ -1,8 +1,20 @@
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
+import { createHmac, randomBytes } from "node:crypto"
+import {
+	link,
+	mkdir,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises"
 import path from "node:path"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
 const SENTINEL = ".sentinel.json"
+const KEY = ".key"
 
 // Proactive-recall injections land in transcripts; importing them back would
 // let injected chunks boost their own future ranking (spec M5: no
@@ -53,6 +65,15 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 	return `${heading}\n\n${turns.join("\n\n")}\n`
 }
 
+// One transcript always gets the same name, however the sources are ordered.
+// The first part stands for the folder's path, which can hold the username. The
+// key keeps anyone who sees the name from testing a guess against it.
+export function importedName(filePath, key) {
+	const folder = path.dirname(filePath).replaceAll("\\", "/")
+	const mark = createHmac("sha256", key).update(folder).digest("hex").slice(0, 8)
+	return `${mark}--${path.basename(filePath)}.md`
+}
+
 // One-time-with-resume import: unchanged files (per the sentinel) are
 // skipped; the sentinel is rewritten only after a fully successful run,
 // so a crashed import redoes its work instead of half-counting it.
@@ -66,23 +87,34 @@ export async function runImport(config) {
 	await mkdir(config.importedDir, { recursive: true })
 	const sentinelPath = path.join(config.importedDir, SENTINEL)
 	const previous = await readSentinel(sentinelPath)
+	const key = await readOrMakeKey(path.join(config.importedDir, KEY))
 	const files = { ...previous }
-	const stats = { written: 0, skipped: 0, unchanged: 0, kept: [], failed: [] }
-	const writtenNames = new Set()
-	const emptiedNames = new Set()
+	const stats = { written: 0, skipped: 0, unchanged: 0, kept: [], replaced: [], failed: [] }
+	// Imported name to transcript name, for the sessions that still have text.
+	const current = new Map()
+	const emptied = new Set()
+	const seen = new Set()
 
-	for (const [sourceIndex, source] of config.importSources.entries()) {
+	for (const source of config.importSources) {
 		let transcripts
+		let realSource
 		try {
+			// Some virtual drives can be read but not resolved.
+			realSource = await realpath(source.path).catch(() => path.resolve(source.path))
 			transcripts = await findTranscripts(source.path)
 		} catch {
 			throw new Error(`import source not found or unreadable: ${source.path}`)
 		}
 		for (const filePath of transcripts) {
-			// The ledger keys on the full path and outputs are prefixed per
-			// source, so the same relative path in two sources cannot collide.
 			const ledgerKey = filePath.replaceAll("\\", "/")
 			const relPath = path.relative(source.path, filePath).replaceAll("\\", "/")
+			const transcriptName = path.basename(filePath)
+			const realPath = path.join(realSource, path.relative(source.path, filePath))
+			// Overlapping sources find the same transcript twice.
+			if (seen.has(realPath)) continue
+			seen.add(realPath)
+			const outName = importedName(realPath, key)
+			current.set(outName, transcriptName)
 			try {
 				const { size, mtimeMs } = await stat(filePath)
 				if (previous[ledgerKey]?.size === size && previous[ledgerKey]?.mtimeMs === mtimeMs) {
@@ -90,20 +122,18 @@ export async function runImport(config) {
 					continue
 				}
 				const markdown = transcriptToMarkdown(await readFile(filePath, "utf8"), {
-					name: path.basename(filePath, ".jsonl").slice(0, 8),
+					name: path.basename(transcriptName, ".jsonl").slice(0, 8),
 				})
 				if (!markdown) {
 					delete files[ledgerKey]
-					emptiedNames.add(`${path.basename(filePath)}.md`)
+					current.delete(outName)
+					emptied.add(transcriptName)
 					stats.skipped++
 					continue
 				}
-				const flat = `${relPath.replaceAll("/", "--")}.md`
-				const outName = sourceIndex === 0 ? flat : `src${sourceIndex}--${flat}`
 				const outPath = path.join(config.importedDir, outName)
 				await writeFile(`${outPath}.tmp`, markdown, "utf8")
 				await rename(`${outPath}.tmp`, outPath)
-				writtenNames.add(outName)
 				files[ledgerKey] = { size, mtimeMs }
 				stats.written++
 			} catch {
@@ -111,13 +141,17 @@ export async function runImport(config) {
 			}
 		}
 	}
-	// Matched on the transcript's own name, which stays the same when its folder
-	// moves or the sources change order.
-	stats.kept = (await readdir(config.importedDir)).filter(
-		(name) =>
-			!writtenNames.has(name) &&
-			[...emptiedNames].some((emptied) => name === emptied || name.endsWith(`--${emptied}`))
-	)
+	// Files from an older Munin, or from before a transcript moved, have another
+	// name. They are matched on the transcript's own name, which stays the same.
+	// Two sessions can share that name, so a match does not prove whose file it is.
+	const onDisk = new Set(await readdir(config.importedDir))
+	const replaced = new Set()
+	for (const [name, own] of current) if (onDisk.has(name)) replaced.add(own)
+	for (const name of onDisk) {
+		if (current.has(name)) continue
+		if (isFileOf(name, emptied)) stats.kept.push(name)
+		else if (isFileOf(name, replaced)) stats.replaced.push(name)
+	}
 	if (stats.failed.length === 0) {
 		await writeFile(
 			`${sentinelPath}.tmp`,
@@ -127,6 +161,14 @@ export async function runImport(config) {
 		await rename(`${sentinelPath}.tmp`, sentinelPath)
 	}
 	return stats
+}
+
+// An old name is the transcript's own name, alone or after "--". A folder name can
+// hold dashes too, so every possible ending is tried.
+function isFileOf(name, transcriptNames) {
+	if (!name.endsWith(".md")) return false
+	const own = name.slice(0, -".md".length)
+	return [...own.matchAll(/(?<=^|--)/g)].some(({ index }) => transcriptNames.has(own.slice(index)))
 }
 
 // Transcripts sit at the top of each import source or one directory down
@@ -143,6 +185,58 @@ async function findTranscripts(dir) {
 		}
 	}
 	return found
+}
+
+// Kept apart from the ledger, which can be deleted to import everything again.
+// A new key gives every session a new name, so a damaged one is never replaced.
+export async function readOrMakeKey(keyPath) {
+	const saved = await readKey(keyPath)
+	if (saved) return saved
+	// Saved in full under another name first, so a run that is cut off leaves no damaged key.
+	const tempPath = `${keyPath}.${randomBytes(4).toString("hex")}.tmp`
+	try {
+		await writeFile(tempPath, randomBytes(32).toString("hex"), {
+			mode: 0o600,
+			flush: true,
+		})
+		await publish(tempPath, keyPath)
+	} catch (error) {
+		// Another import was faster, so its key counts.
+		if (error.code !== "EEXIST") throw error
+	} finally {
+		await rm(tempPath, { force: true }).catch(() => {})
+	}
+	const key = await readKey(keyPath)
+	if (key) return key
+	throw new Error(
+		`${keyPath} links to a file that is gone. Restore that file, or delete the link to get a new key. Sessions then get new names.`
+	)
+}
+
+// A link never replaces the key of another import that runs at the same time.
+async function publish(tempPath, filePath) {
+	try {
+		await link(tempPath, filePath)
+	} catch (error) {
+		if (error.code === "EEXIST") throw error
+		// Some drives, such as exFAT, have no links. A rename can replace another
+		// import's key there, but the key is never half written.
+		await rename(tempPath, filePath)
+	}
+}
+
+async function readKey(keyPath) {
+	let saved
+	try {
+		saved = (await readFile(keyPath, "utf8")).trim()
+	} catch (error) {
+		if (error.code === "ENOENT") return null
+		throw error
+	}
+	if (/^[0-9a-f]{64}$/.test(saved)) return saved
+	throw new Error(
+		`${keyPath} is damaged. Restore it, or delete it to get a new one. Sessions then get new names.`
+	)
 }
 
 async function readSentinel(sentinelPath) {
