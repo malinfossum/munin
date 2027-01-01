@@ -10,7 +10,7 @@ import {
 	utimes,
 	writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { importedName, runImport, transcriptToMarkdown } from "../src/importer.js"
@@ -121,6 +121,23 @@ test("an imported file's name gives no way to confirm a username", () => {
 		importedName("/home/kari/tea/abc.jsonl", ["kari"]),
 		importedName("/home/ola/tea/abc.jsonl", ["ola"])
 	)
+})
+
+test("an imported file's name hides the username in a neighbor folder too", () => {
+	for (const [folder, shown] of [
+		["kari-old", "~-old"],
+		["Karianne", "~anne"],
+	]) {
+		const name = importedName(`/home/${folder}/abc.jsonl`, ["kari"])
+		assert.ok(name.endsWith(`--${shown}--abc.jsonl.md`), name)
+		assert.equal(
+			importedName(`/home/${folder}/tea/abc.jsonl`, ["kari"]),
+			importedName(`/home/${shown}/tea/abc.jsonl`, [])
+		)
+	}
+	// A linked home has two names, and the shorter one would leave "-nordmann".
+	const linked = importedName("/home/kari-nordmann/abc.jsonl", ["kari", "kari-nordmann"])
+	assert.ok(linked.endsWith("--~--abc.jsonl.md"), linked)
 })
 
 test("long folder names are cut, and still give different files", () => {
@@ -314,6 +331,20 @@ test("a session found through two overlapping sources gets one file", async (t) 
 	assert.deepEqual(outputs, [await nameOf(a)])
 })
 
+test("a session never takes another session's file name", async (t) => {
+	const { config, a, text } = await makeImport(t)
+	const root = path.dirname(path.dirname(a))
+	// The username is shown as "~", so these two folders give the same name.
+	const [one, two] = [path.join(root, "~"), path.join(root, path.basename(homedir()))]
+	config.importSources = [{ path: one }, { path: two }]
+	for (const folder of [one, two]) {
+		await mkdir(folder)
+		await writeFile(path.join(folder, "session.jsonl"), userLine(`from ${folder}`), "utf8")
+	}
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1, failed: ["session.jsonl"] })
+	assert.ok((await text(await nameOf(path.join(one, "session.jsonl")))).includes(`from ${one}`))
+})
+
 // Up to 0.8.2, names came from the place in importSources.
 test("an old file is reported once its session has a file with the new name", async (t) => {
 	const { config, a, text } = await makeImport(t)
@@ -340,24 +371,21 @@ test("an old file is reported once its session has a file with the new name", as
 	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
 })
 
-test("an old file is not reported while a namesake still depends on one", async (t) => {
+// It can hold text the written session has removed, so it is named even though
+// it can be the other session's only copy.
+test("an old file is reported when only one of two namesakes has a new file", async (t) => {
 	const { config, a, b } = await makeImport(t)
 	await writeFile(a, userLine("fact from a"), "utf8")
 	await writeFile(b, userLine("fact from b"), "utf8")
 	await runImport(config)
 	const old = ["session.jsonl.md", "src1--session.jsonl.md"]
-	await rename(
-		path.join(config.importedDir, await nameOf(a)),
-		path.join(config.importedDir, old[0])
-	)
-	await rename(
-		path.join(config.importedDir, await nameOf(b)),
-		path.join(config.importedDir, old[1])
-	)
+	for (const [index, transcript] of [a, b].entries()) {
+		const name = await nameOf(transcript)
+		await rename(path.join(config.importedDir, name), path.join(config.importedDir, old[index]))
+	}
+	assert.deepEqual((await runImport(config)).replaced, [])
 
 	await writeFile(a, userLine("a newer fact from a"), "utf8")
-	assert.deepEqual((await runImport(config)).replaced, [])
-	await writeFile(b, userLine("a newer fact from b"), "utf8")
 	assert.deepEqual((await runImport(config)).replaced.sort(), old)
 })
 

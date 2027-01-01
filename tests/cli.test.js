@@ -126,10 +126,10 @@ test("import and search show the home folder in a project name as ~", async (t) 
 	const turn = { type: "user", timestamp: "2026-12-01", message: { content: "Tea is ready" } }
 	await writeFile(path.join(project, "good.jsonl"), JSON.stringify(turn))
 	await writeFile(path.join(project, "bad.jsonl"), JSON.stringify(turn))
-	// A folder where the converted file should go makes that one session fail.
 	await munin(home, "import")
 	const imported = path.join(home.app, "data", "imported")
 	const [blocked] = (await readdir(imported)).filter((name) => name.endsWith("--bad.jsonl.md"))
+	// A folder where the converted file should go makes that one session fail.
 	await rm(path.join(imported, blocked))
 	await mkdir(path.join(imported, blocked))
 	await rm(path.join(imported, ".sentinel.json"))
@@ -138,7 +138,7 @@ test("import and search show the home folder in a project name as ~", async (t) 
 
 	const failed = await munin(home, "import")
 	assert.match(failed.stderr, /failed to import: ~-code\/bad\.jsonl/)
-	assert.match(failed.stderr, /new name.*[\\/]imported.*: ~-code--good\.jsonl\.md/)
+	assert.match(failed.stderr, /only copy.*[\\/]imported.*: ~-code--good\.jsonl\.md/)
 	assert.ok(!failed.stderr.includes(dashed))
 
 	await munin(home, "index")

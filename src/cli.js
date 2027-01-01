@@ -102,7 +102,7 @@ async function runImportCommand() {
 	}
 	for (const name of stats.replaced) {
 		console.warn(
-			`warning: a session now has a file with a new name, but its old file is still there and can hold text you have removed. Check it in ${hideHome(config.importedDir)}, and delete it if you don't need it: ${hideHome(name)}`
+			`warning: an old file has the same session name as a newer one. It can hold text you have removed, but it can also be the only copy of another session. Until it is gone, a session can show up twice in search. Check it in ${hideHome(config.importedDir)}, and delete it if you don't need it: ${hideHome(name)}`
 		)
 	}
 	console.log(

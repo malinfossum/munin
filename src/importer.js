@@ -60,10 +60,15 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 // One transcript always gets the same name, however the sources are ordered.
 // The hash covers what the name leaves out: the path above the folder, and the
 // end of a long folder name. It comes first because the index skips names that
-// start with a dot. The username is masked wherever it is a whole folder name:
+// start with a dot. The username is masked wherever a folder name starts with it:
 // nothing could hide it in the output later, and a hash can confirm a guess.
 export function importedName(filePath, userNames = homeFolderNames()) {
-	const mask = (part) => (userNames.includes(part.toLowerCase()) ? "~" : part)
+	// Longest first, or the rest of a longer name would stay readable.
+	const names = userNames.toSorted((a, b) => b.length - a.length)
+	const mask = (part) => {
+		const found = names.find((name) => part.toLowerCase().startsWith(name))
+		return found ? `~${part.slice(found.length)}` : part
+	}
 	const transcriptName = path.basename(filePath)
 	const folder = mask(path.basename(path.dirname(filePath)))
 	const above = path
@@ -104,7 +109,8 @@ export async function runImport(config) {
 	// Imported name to transcript name, for the sessions that still have text.
 	const current = new Map()
 	const emptied = new Set()
-	const seen = new Set()
+	// Imported name to the real path of the transcript that has it.
+	const owners = new Map()
 
 	for (const source of config.importSources) {
 		let transcripts
@@ -120,10 +126,17 @@ export async function runImport(config) {
 			const ledgerKey = filePath.replaceAll("\\", "/")
 			const relPath = path.relative(source.path, filePath).replaceAll("\\", "/")
 			const transcriptName = path.basename(filePath)
-			const outName = importedName(path.join(realSource, path.relative(source.path, filePath)))
+			const realPath = path.join(realSource, path.relative(source.path, filePath))
+			const outName = importedName(realPath)
+			const owner = owners.get(outName)
 			// Overlapping sources find the same transcript twice.
-			if (seen.has(outName)) continue
-			seen.add(outName)
+			if (owner === realPath) continue
+			// Two transcripts with one name: the second must not replace the first.
+			if (owner) {
+				stats.failed.push(relPath)
+				continue
+			}
+			owners.set(outName, realPath)
 			current.set(outName, transcriptName)
 			try {
 				const { size, mtimeMs } = await stat(filePath)
@@ -153,10 +166,10 @@ export async function runImport(config) {
 	}
 	// Files from an older Munin, or from before a transcript moved, have another
 	// name. They are matched on the transcript's own name, which stays the same.
+	// Two sessions can share that name, so a match does not prove whose file it is.
 	const onDisk = new Set(await readdir(config.importedDir))
-	const replaced = new Set(current.values())
-	// Without a file of its own yet, a session can still depend on an old one.
-	for (const [name, own] of current) if (!onDisk.has(name)) replaced.delete(own)
+	const replaced = new Set()
+	for (const [name, own] of current) if (onDisk.has(name)) replaced.add(own)
 	for (const name of onDisk) {
 		if (current.has(name)) continue
 		if (isFileOf(name, emptied)) stats.kept.push(name)
