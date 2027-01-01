@@ -144,20 +144,43 @@ test("import and search show the home folder in a project name as ~", async (t) 
 	await munin(home, "index")
 	for (const args of [["tea"], ["tea", "--json"]]) {
 		const { stdout } = await munin(home, "search", ...args)
-		assert.match(stdout, /[0-9a-f]{8}--~-code--good\.jsonl\.md/)
+		assert.match(stdout, /[0-9a-f]{8}--good\.jsonl\.md/)
 		assert.ok(!stdout.includes(dashed))
 	}
 })
 
-// The index skips names that start with a dot.
-test("a session from a folder that starts with a dot can be found", async (t) => {
-	const home = await makeHome(t, { importSources: ["~/.sessions"], minScore: 0 })
-	await mkdir(path.join(home.home, ".sessions"))
-	const turn = { type: "user", message: { content: "Coffee is ready" } }
-	await writeFile(path.join(home.home, ".sessions", "abc.jsonl"), JSON.stringify(turn))
-	await munin(home, "import")
-	await munin(home, "index")
-	assert.match((await munin(home, "search", "coffee")).stdout, /abc\.jsonl\.md/)
+// A backup of another home folder has the username outside the home folder's path.
+test("import hides the username in a folder outside the home folder", async (t) => {
+	const home = await makeHome(t, {})
+	const user = path.basename(home.home)
+	const backup = path.join(home.app, "backup")
+	await writeFile(
+		path.join(home.app, "munin.config.local.json"),
+		JSON.stringify({ importSources: [backup] })
+	)
+	const imported = path.join(home.app, "data", "imported")
+	await mkdir(imported, { recursive: true })
+	const turn = { type: "user", message: { content: "Tea is ready" } }
+	for (const folder of [user, `old-${user}`]) {
+		await mkdir(path.join(backup, folder), { recursive: true })
+		await writeFile(path.join(backup, folder, "abc.jsonl"), JSON.stringify(turn))
+		await writeFile(path.join(imported, `${folder}--abc.jsonl.md`), "# Old\n")
+	}
+	const first = await munin(home, "import")
+	assert.match(first.stderr, /: ~--abc\.jsonl\.md/)
+	assert.match(first.stderr, /: old-~--abc\.jsonl\.md/)
+	assert.ok(!first.stderr.includes(user), first.stderr)
+
+	await rm(path.join(imported, ".sentinel.json"))
+	for (const name of await readdir(imported)) {
+		if (!/^[0-9a-f]{8}--/.test(name)) continue
+		await rm(path.join(imported, name))
+		await mkdir(path.join(imported, name))
+	}
+	const failed = await munin(home, "import")
+	assert.match(failed.stderr, /failed to import: ~\/abc\.jsonl/)
+	assert.match(failed.stderr, /failed to import: old-~\/abc\.jsonl/)
+	assert.ok(!failed.stderr.includes(user), failed.stderr)
 })
 
 test("import names the file of a session without text left, and its folder", async (t) => {
@@ -171,7 +194,7 @@ test("import names the file of a session without text left, and its folder", asy
 	await writeFile(path.join(project, "hidden.jsonl"), turn("<private>Tea</private>"))
 	const { code, stderr } = await munin(home, "import")
 	assert.equal(code, 0, stderr)
-	assert.match(stderr, /no text left.*[\\/]imported.*: [0-9a-f]{8}--tea--hidden\.jsonl\.md/)
+	assert.match(stderr, /no text left.*[\\/]imported.*: [0-9a-f]{8}--hidden\.jsonl\.md/)
 })
 
 test("replaced model files make search ask for a new index", async (t) => {

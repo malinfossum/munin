@@ -7,6 +7,7 @@ import test from "node:test"
 import {
 	fingerprintModel,
 	hideHome,
+	hideUserName,
 	loadConfig,
 	normalizeImportSource,
 	normalizeSource,
@@ -392,6 +393,19 @@ test("hideHome hides the home folder in a dashed project name", () => {
 	)
 	assert.equal(hideHome("src1---home-kari-code--a.md", "/home/kari"), "src1--~-code--a.md")
 	assert.equal(hideHome("stay-at-home-kari", "/home/kari"), "stay-at-home-kari")
+})
+
+// For names that hold only a part of a path, such as "backup/kari".
+test("hideUserName hides the home folder's own name at the start of a word", () => {
+	const hide = (text) => hideUserName(text, "/home/kari")
+	assert.equal(hide("kari/a"), "~/a")
+	assert.equal(hide("src1--backup-Kari"), "src1--backup-~")
+	assert.equal(hide(".kari-old"), ".~-old")
+	assert.equal(hide("karianne"), "~anne")
+	assert.equal(hide("sakari"), "sakari")
+	assert.equal(hideUserName("kari.n/a", "C:\\Users\\Kari.N"), "~/a")
+	// As in hideHome, a home directly under the root names nobody.
+	assert.equal(hideUserName("application", "/app"), "application")
 })
 
 // Libraries follow links, so an error can name the folder behind a linked home.

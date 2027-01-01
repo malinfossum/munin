@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { hideHome, loadConfig } from "./config.js"
+import { hideHome, hideUserName, loadConfig } from "./config.js"
 import {
 	buildContextBlock,
 	filterInjectable,
@@ -93,16 +93,16 @@ async function runImportCommand() {
 	const config = await loadConfig()
 	const stats = await runImport(config)
 	for (const failedPath of stats.failed) {
-		console.warn(`warning: failed to import: ${hideHome(failedPath)}`)
+		console.warn(`warning: failed to import: ${hideFolderPart(failedPath, "/")}`)
 	}
 	for (const name of stats.kept) {
 		console.warn(
-			`warning: a session has no text left, but its old file may still hold some. Check it in ${hideHome(config.importedDir)}, and delete it if the text should be gone: ${hideHome(name)}`
+			`warning: a session has no text left, but its old file may still hold some. Check it in ${hideHome(config.importedDir)}, and delete it if the text should be gone: ${hideFolderPart(name, "--")}`
 		)
 	}
 	for (const name of stats.replaced) {
 		console.warn(
-			`warning: an old file has the same session name as a newer one. It can hold text you have removed, but it can also be the only copy of another session. Until it is gone, a session can show up twice in search. Check it in ${hideHome(config.importedDir)}, and delete it if you don't need it: ${hideHome(name)}`
+			`warning: an old file has the same session name as a newer one. It can hold text you have removed, but it can also be the only copy of another session. Until it is gone, a session can show up twice in search. Check it in ${hideHome(config.importedDir)}, and delete it if you don't need it: ${hideFolderPart(name, "--")}`
 		)
 	}
 	console.log(
@@ -174,8 +174,15 @@ async function runStatus() {
 	console.log(`Chunks:   ${chunks}`)
 }
 
-// Imported files are named after a project's path, so the name can hold the
-// home folder. The index keeps the real one.
+// The session's own name, after the last separator, stays whole, so the file can be found.
+function hideFolderPart(name, separator) {
+	const hidden = hideHome(name)
+	const end = Math.max(0, hidden.lastIndexOf(separator))
+	return hideUserName(hidden.slice(0, end)) + hidden.slice(end)
+}
+
+// Munin 0.8.2 and older named imported files after a project's path, so the name
+// can hold the home folder. The index keeps the real one.
 function hideHomeInFile(chunk) {
 	return { ...chunk, file: hideHome(chunk.file) }
 }

@@ -10,7 +10,7 @@ import {
 	utimes,
 	writeFile,
 } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { importedName, runImport, transcriptToMarkdown } from "../src/importer.js"
@@ -103,58 +103,44 @@ test("NUL characters are dropped from imported text", () => {
 })
 
 const NONE = { written: 0, skipped: 0, unchanged: 0, kept: [], replaced: [], failed: [] }
-const nameOf = async (transcript) => importedName(await realpath(transcript))
+// The tests need to know the names, so they bring their own key.
+const KEY = "ab".repeat(32)
+const nameOf = async (transcript) => importedName(await realpath(transcript), KEY)
+async function saveKey(importedDir, key = KEY) {
+	await mkdir(importedDir, { recursive: true })
+	await writeFile(path.join(importedDir, ".key"), key, "utf8")
+}
 
-test("an imported file's name comes from its transcript's path", () => {
+test("an imported file's name comes from its transcript's path and the key", () => {
+	const transcript = "/home/kari/.claude/projects/-home-kari-tea/abc.jsonl"
 	// A new rule gives every session a second file, so the name is spelled out.
-	const name = importedName("/home/kari/.claude/projects/-home-kari-tea/abc.jsonl", ["kari"])
-	assert.equal(name, "6d6cad77---home-kari-tea--abc.jsonl.md")
-})
-
-test("an imported file's name gives no way to confirm a username", () => {
-	for (const folder of ["/home/NAME/.claude/projects/tea", "/mnt/backup/NAME/tea", "/home/NAME"]) {
-		const nameFor = (user) => importedName(`${folder.replace("NAME", user)}/abc.jsonl`, ["kari"])
-		assert.equal(nameFor("kari"), nameFor("Kari"))
-		assert.ok(!nameFor("kari").includes("kari"))
-	}
-	assert.equal(
-		importedName("/home/kari/tea/abc.jsonl", ["kari"]),
-		importedName("/home/ola/tea/abc.jsonl", ["ola"])
+	assert.equal(importedName(transcript, KEY), "fb790b32--abc.jsonl.md")
+	// Without the key, nobody can test a guessed username against a name.
+	assert.notEqual(importedName(transcript, "cd".repeat(32)), importedName(transcript, KEY))
+	assert.notEqual(
+		importedName(transcript.replace("tea", "milk"), KEY),
+		importedName(transcript, KEY)
 	)
 })
 
-test("an imported file's name hides the username in a neighbor folder too", () => {
-	for (const [folder, shown] of [
-		["kari-old", "~-old"],
-		["Karianne", "~anne"],
-	]) {
-		const name = importedName(`/home/${folder}/abc.jsonl`, ["kari"])
-		assert.ok(name.endsWith(`--${shown}--abc.jsonl.md`), name)
-		assert.equal(
-			importedName(`/home/${folder}/tea/abc.jsonl`, ["kari"]),
-			importedName(`/home/${shown}/tea/abc.jsonl`, [])
-		)
-	}
-	// A linked home has two names, and the shorter one would leave "-nordmann".
-	const linked = importedName("/home/kari-nordmann/abc.jsonl", ["kari", "kari-nordmann"])
-	assert.ok(linked.endsWith("--~--abc.jsonl.md"), linked)
-})
+test("the key is made once, and a damaged one is replaced", async (t) => {
+	const { config, a } = await makeImport(t)
+	const readKey = () => readFile(path.join(config.importedDir, ".key"), "utf8")
+	await rm(config.importedDir, { recursive: true })
+	await writeFile(a, userLine("a fact"), "utf8")
+	await runImport(config)
+	const key = await readKey()
+	assert.match(key, /^[0-9a-f]{64}$/)
+	await rm(path.join(config.importedDir, ".sentinel.json"))
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
+	assert.equal(await readKey(), key)
 
-test("long folder names are cut, and still give different files", () => {
-	const session = "4cebeb11-c46e-439c-a729-683256ba6c7b.jsonl"
-	for (const [letter, transcript] of [
-		["x", session],
-		["å", session],
-		["🍵", session],
-		["x", `${"y".repeat(100)}.jsonl`],
-	]) {
-		const [one, two] = ["one", "two"].map((end) =>
-			importedName(`/p/${letter.repeat(240)}${end}/${transcript}`, [])
-		)
-		assert.notEqual(one, two)
-		// Linux allows 255 bytes, and the write adds ".tmp".
-		assert.ok(Buffer.byteLength(`${one}.tmp`) <= 255)
-		assert.ok(one.endsWith(`${letter}--${transcript}.md`))
+	for (const damaged of ["", key.slice(1)]) {
+		await saveKey(config.importedDir, damaged)
+		await runImport(config)
+		const repaired = await readKey()
+		assert.match(repaired, /^[0-9a-f]{64}$/)
+		assert.notEqual(repaired, key)
 	}
 })
 
@@ -174,6 +160,7 @@ test("a second import skips unchanged sessions and picks up changed ones", async
 		importSources: [{ path: source }],
 		importedDir: path.join(tmp, "imported"),
 	}
+	await saveKey(config.importedDir)
 	assert.deepEqual(await runImport(config), { ...NONE, written: 2 })
 	assert.deepEqual(await runImport(config), { ...NONE, unchanged: 2 })
 
@@ -200,6 +187,7 @@ test("a run with a failed session saves no ledger, so the next run redoes it", a
 	await mkdir(source, { recursive: true })
 	await writeFile(path.join(source, "blocked.jsonl"), userLine("blocked fact"), "utf8")
 	await writeFile(path.join(source, "fine.jsonl"), userLine("fine fact"), "utf8")
+	await saveKey(config.importedDir)
 	// A folder at the output path makes the write fail.
 	const blocker = path.join(config.importedDir, await nameOf(path.join(source, "blocked.jsonl")))
 	await mkdir(blocker, { recursive: true })
@@ -245,6 +233,7 @@ async function makeImport(t) {
 		importSources: [{ path: a }, { path: b }],
 		importedDir: path.join(tmp, "imported"),
 	}
+	await saveKey(config.importedDir)
 	return {
 		config,
 		a: path.join(a, "session.jsonl"),
@@ -331,20 +320,6 @@ test("a session found through two overlapping sources gets one file", async (t) 
 	assert.deepEqual(outputs, [await nameOf(a)])
 })
 
-test("a session never takes another session's file name", async (t) => {
-	const { config, a, text } = await makeImport(t)
-	const root = path.dirname(path.dirname(a))
-	// The username is shown as "~", so these two folders give the same name.
-	const [one, two] = [path.join(root, "~"), path.join(root, path.basename(homedir()))]
-	config.importSources = [{ path: one }, { path: two }]
-	for (const folder of [one, two]) {
-		await mkdir(folder)
-		await writeFile(path.join(folder, "session.jsonl"), userLine(`from ${folder}`), "utf8")
-	}
-	assert.deepEqual(await runImport(config), { ...NONE, written: 1, failed: ["session.jsonl"] })
-	assert.ok((await text(await nameOf(path.join(one, "session.jsonl")))).includes(`from ${one}`))
-})
-
 // Up to 0.8.2, names came from the place in importSources.
 test("an old file is reported once its session has a file with the new name", async (t) => {
 	const { config, a, text } = await makeImport(t)
@@ -387,6 +362,21 @@ test("an old file is reported when only one of two namesakes has a new file", as
 
 	await writeFile(a, userLine("a newer fact from a"), "utf8")
 	assert.deepEqual((await runImport(config)).replaced.sort(), old)
+})
+
+// A folder or a session can have dashes next to the ones that join an old name.
+test("an old file is matched on any ending that is its session's name", async (t) => {
+	const { config, a } = await makeImport(t)
+	const names = ["abc", "-abc", "tea--abc"]
+	for (const name of names) {
+		await writeFile(path.join(path.dirname(a), `${name}.jsonl`), userLine("a fact"), "utf8")
+	}
+	await runImport(config)
+	const old = names.flatMap((name) => [`${name}.jsonl.md`, `src1--milk---${name}.jsonl.md`])
+	for (const name of [...old, "xabc.jsonl.md", "abc.jsonl"]) {
+		await writeFile(path.join(config.importedDir, name), "# Old\n", "utf8")
+	}
+	assert.deepEqual((await runImport(config)).replaced.sort(), old.sort())
 })
 
 test("a private session put back exactly as it was is imported again", async (t) => {

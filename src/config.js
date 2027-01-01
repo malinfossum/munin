@@ -200,22 +200,41 @@ function orNull(read) {
 // rewrite slashes and Windows ignores case, so both may differ from homedir().
 // They also follow links, so the folder behind a linked home is hidden too.
 export function hideHome(text, home = orNull(homedir)) {
+	return homeFolders(home).reduce(hideFolder, text)
+}
+
+// For a name that holds only a part of a path, such as "backup/kari". There is
+// no home folder to find in it, so every word that starts with the username counts.
+export function hideUserName(text, home = orNull(homedir)) {
+	return homeFolders(home)
+		.filter(hasNeighborsToHide)
+		.map((folder) => escapeRegExp(path.posix.basename(folder)))
+		.reduce(
+			(from, name) => from.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name}`, "giu"), "~"),
+			text
+		)
+}
+
+// The home folder and, when it is a link, the folder behind it.
+function homeFolders(home) {
 	// A container user without an account entry has no home folder to hide.
-	if (!home) return text
+	if (!home) return []
 	const real = orNull(() => realpathSync.native(home)) ?? home
 	// Longest first: with "kari" before "kari-nordmann", the rest of the longer
 	// name would stay readable. Spare slashes must not count as length.
 	return [real, home]
 		.map((folder) => folder.replace(/[\\/]+$/, "").replace(/[\\/]+/g, "/"))
 		.sort((a, b) => b.length - a.length)
-		.reduce(hideFolder, text)
 }
 
-// The home folder's own name is usually the username. A linked home can have two.
-export function homeFolderNames(home = orNull(homedir)) {
-	if (!home) return []
-	const real = orNull(() => realpathSync.native(home)) ?? home
-	return [home, real].map((folder) => path.basename(folder).toLowerCase()).filter(Boolean)
+// "kari-old" and "karianne" are other folders than "kari", but they can hold the
+// username too. Directly under the root ("/app") the neighbors are ordinary folders.
+function hasNeighborsToHide(folder) {
+	return folder.slice(0, Math.max(0, folder.lastIndexOf("/"))).includes("/")
+}
+
+function escapeRegExp(text) {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 function hideFolder(text, folder) {
@@ -224,10 +243,8 @@ function hideFolder(text, folder) {
 	const nameStart = folder.lastIndexOf("/") + 1
 	const parent = folder.slice(0, nameStart)
 	const name = folder.slice(nameStart)
-	// "kari-old" and "karianne" are other folders, but they can hold the username
-	// too, so the name is hidden and the path stays true. Directly under the root
-	// ("/app") the neighbors are ordinary folders and stay as they are.
-	const hideNeighbors = parent.slice(0, -1).includes("/")
+	// Only the name is hidden in a neighbor, so the path stays true.
+	const hideNeighbors = hasNeighborsToHide(folder)
 
 	const hide = (from, { toPattern, notBefore, nameGoesOn }) =>
 		from.replace(
@@ -242,7 +259,7 @@ function hideFolder(text, folder) {
 		)
 
 	const hidden = hide(text, {
-		toPattern: (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "[\\\\/]+"),
+		toPattern: (part) => escapeRegExp(part).replaceAll("/", "[\\\\/]+"),
 		notBefore: "[\\p{L}\\p{N}_-]",
 		// Dots need more of the name after them, because "kari." can end a sentence.
 		nameGoesOn: "\\.*[\\p{L}\\p{N}_-]",
