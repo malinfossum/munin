@@ -1,8 +1,13 @@
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { hideHome } from "./config.js"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
 const SENTINEL = ".sentinel.json"
+// File names stop at 255 characters. This leaves room for the hash, a session
+// ID and ".tmp".
+const MAX_FOLDER_LENGTH = 180
 
 // Proactive-recall injections land in transcripts; importing them back would
 // let injected chunks boost their own future ranking (spec M5: no
@@ -53,6 +58,21 @@ export function transcriptToMarkdown(jsonlText, { name }) {
 	return `${heading}\n\n${turns.join("\n\n")}\n`
 }
 
+// One transcript always gets the same name, however the sources are ordered.
+// The hash covers only what the name leaves out: the path above the folder, and
+// the end of a long folder name. The home folder is masked first, so the hash
+// can't be used to confirm a guessed username.
+export function importedName(filePath, home) {
+	const folderPath = path.dirname(filePath)
+	const folder = path.basename(folderPath)
+	const above = hideHome(path.dirname(folderPath).replaceAll("\\", "/"), home)
+	const hash = createHash("sha256")
+		.update(JSON.stringify([above, folder.slice(MAX_FOLDER_LENGTH)]))
+		.digest("hex")
+		.slice(0, 8)
+	return `${folder.slice(0, MAX_FOLDER_LENGTH)}--${hash}--${path.basename(filePath)}.md`
+}
+
 // One-time-with-resume import: unchanged files (per the sentinel) are
 // skipped; the sentinel is rewritten only after a fully successful run,
 // so a crashed import redoes its work instead of half-counting it.
@@ -67,22 +87,26 @@ export async function runImport(config) {
 	const sentinelPath = path.join(config.importedDir, SENTINEL)
 	const previous = await readSentinel(sentinelPath)
 	const files = { ...previous }
-	const stats = { written: 0, skipped: 0, unchanged: 0, kept: [], failed: [] }
-	const writtenNames = new Set()
-	const emptiedNames = new Set()
+	const stats = { written: 0, skipped: 0, unchanged: 0, kept: [], replaced: [], failed: [] }
+	// Imported name to transcript name, for the sessions that still have text.
+	const current = new Map()
+	const emptied = new Set()
 
-	for (const [sourceIndex, source] of config.importSources.entries()) {
+	for (const source of config.importSources) {
 		let transcripts
+		let realSource
 		try {
+			realSource = await realpath(source.path)
 			transcripts = await findTranscripts(source.path)
 		} catch {
 			throw new Error(`import source not found or unreadable: ${source.path}`)
 		}
 		for (const filePath of transcripts) {
-			// The ledger keys on the full path and outputs are prefixed per
-			// source, so the same relative path in two sources cannot collide.
 			const ledgerKey = filePath.replaceAll("\\", "/")
 			const relPath = path.relative(source.path, filePath).replaceAll("\\", "/")
+			const transcriptName = path.basename(filePath)
+			const outName = importedName(path.join(realSource, path.relative(source.path, filePath)))
+			current.set(outName, transcriptName)
 			try {
 				const { size, mtimeMs } = await stat(filePath)
 				if (previous[ledgerKey]?.size === size && previous[ledgerKey]?.mtimeMs === mtimeMs) {
@@ -90,20 +114,18 @@ export async function runImport(config) {
 					continue
 				}
 				const markdown = transcriptToMarkdown(await readFile(filePath, "utf8"), {
-					name: path.basename(filePath, ".jsonl").slice(0, 8),
+					name: path.basename(transcriptName, ".jsonl").slice(0, 8),
 				})
 				if (!markdown) {
 					delete files[ledgerKey]
-					emptiedNames.add(`${path.basename(filePath)}.md`)
+					current.delete(outName)
+					emptied.add(transcriptName)
 					stats.skipped++
 					continue
 				}
-				const flat = `${relPath.replaceAll("/", "--")}.md`
-				const outName = sourceIndex === 0 ? flat : `src${sourceIndex}--${flat}`
 				const outPath = path.join(config.importedDir, outName)
 				await writeFile(`${outPath}.tmp`, markdown, "utf8")
 				await rename(`${outPath}.tmp`, outPath)
-				writtenNames.add(outName)
 				files[ledgerKey] = { size, mtimeMs }
 				stats.written++
 			} catch {
@@ -111,13 +133,15 @@ export async function runImport(config) {
 			}
 		}
 	}
-	// Matched on the transcript's own name, which stays the same when its folder
-	// moves or the sources change order.
-	stats.kept = (await readdir(config.importedDir)).filter(
-		(name) =>
-			!writtenNames.has(name) &&
-			[...emptiedNames].some((emptied) => name === emptied || name.endsWith(`--${emptied}`))
-	)
+	// Files from an older Munin, or from before a transcript moved, have another
+	// name. They are matched on the transcript's own name, which stays the same.
+	const onDisk = new Set(await readdir(config.importedDir))
+	const replaced = new Set([...current].filter(([name]) => onDisk.has(name)).map(([, own]) => own))
+	for (const name of onDisk) {
+		if (current.has(name)) continue
+		if (isFileOf(name, emptied)) stats.kept.push(name)
+		else if (isFileOf(name, replaced)) stats.replaced.push(name)
+	}
 	if (stats.failed.length === 0) {
 		await writeFile(
 			`${sentinelPath}.tmp`,
@@ -127,6 +151,10 @@ export async function runImport(config) {
 		await rename(`${sentinelPath}.tmp`, sentinelPath)
 	}
 	return stats
+}
+
+function isFileOf(name, transcriptNames) {
+	return [...transcriptNames].some((own) => name === `${own}.md` || name.endsWith(`--${own}.md`))
 }
 
 // Transcripts sit at the top of each import source or one directory down

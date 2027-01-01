@@ -100,6 +100,11 @@ async function runImportCommand() {
 			`warning: a session has no text left, but its old file may still hold some. Check it in ${hideHome(config.importedDir)}, and delete it if the text should be gone: ${hideHome(name)}`
 		)
 	}
+	for (const name of stats.replaced) {
+		console.warn(
+			`warning: a session now has a file with a new name, but its old file is still there and can hold text you have removed. Check it in ${hideHome(config.importedDir)}, and delete it if you don't need it: ${hideHome(name)}`
+		)
+	}
 	console.log(
 		`Imported ${stats.written} sessions (${stats.unchanged} unchanged, ${stats.skipped} empty, ${stats.failed.length} failed).`
 	)

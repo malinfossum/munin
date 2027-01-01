@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -127,16 +127,24 @@ test("import and search show the home folder in a project name as ~", async (t) 
 	await writeFile(path.join(project, "good.jsonl"), JSON.stringify(turn))
 	await writeFile(path.join(project, "bad.jsonl"), JSON.stringify(turn))
 	// A folder where the converted file should go makes that one session fail.
-	const blocked = path.join(home.app, "data", "imported", `${dashed}-code--bad.jsonl.md`)
-	await mkdir(blocked, { recursive: true })
+	await munin(home, "import")
+	const imported = path.join(home.app, "data", "imported")
+	const [blocked] = (await readdir(imported)).filter((name) => name.endsWith("--bad.jsonl.md"))
+	await rm(path.join(imported, blocked))
+	await mkdir(path.join(imported, blocked))
+	await rm(path.join(imported, ".sentinel.json"))
+	// Left by an older Munin, which named files without the hash.
+	await writeFile(path.join(imported, `${dashed}-code--good.jsonl.md`), "# Old\n\nTea was ready\n")
 
 	const failed = await munin(home, "import")
 	assert.match(failed.stderr, /failed to import: ~-code\/bad\.jsonl/)
+	assert.match(failed.stderr, /new name.*[\\/]imported.*: ~-code--good\.jsonl\.md/)
+	assert.ok(!failed.stderr.includes(dashed))
 
 	await munin(home, "index")
 	for (const args of [["tea"], ["tea", "--json"]]) {
 		const { stdout } = await munin(home, "search", ...args)
-		assert.match(stdout, /~-code--good\.jsonl\.md/)
+		assert.match(stdout, /~-code--[0-9a-f]{8}--good\.jsonl\.md/)
 		assert.ok(!stdout.includes(dashed))
 	}
 })
@@ -152,7 +160,7 @@ test("import names the file of a session without text left, and its folder", asy
 	await writeFile(path.join(project, "hidden.jsonl"), turn("<private>Tea</private>"))
 	const { code, stderr } = await munin(home, "import")
 	assert.equal(code, 0, stderr)
-	assert.match(stderr, /no text left.*[\\/]imported.*: tea--hidden\.jsonl\.md/)
+	assert.match(stderr, /no text left.*[\\/]imported.*: tea--[0-9a-f]{8}--hidden\.jsonl\.md/)
 })
 
 test("replaced model files make search ask for a new index", async (t) => {

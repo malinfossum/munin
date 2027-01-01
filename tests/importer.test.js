@@ -1,9 +1,19 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises"
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	utimes,
+	writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { runImport, transcriptToMarkdown } from "../src/importer.js"
+import { importedName, runImport, transcriptToMarkdown } from "../src/importer.js"
 
 const line = (obj) => JSON.stringify(obj)
 const userLine = (text, extra = {}) =>
@@ -92,7 +102,31 @@ test("NUL characters are dropped from imported text", () => {
 	assert.ok(scrubbed.endsWith("**User:** password=[scrubbed]\n"))
 })
 
-const NONE = { written: 0, skipped: 0, unchanged: 0, kept: [], failed: [] }
+const NONE = { written: 0, skipped: 0, unchanged: 0, kept: [], replaced: [], failed: [] }
+const nameOf = async (transcript) => importedName(await realpath(transcript))
+
+test("an imported file's name comes from its transcript's path, without the username", () => {
+	// A new rule gives every session a second file, so the name is spelled out.
+	assert.equal(
+		importedName("/home/kari/.claude/projects/-home-kari-tea/abc.jsonl", "/home/kari"),
+		"-home-kari-tea--00f67c1e--abc.jsonl.md"
+	)
+	assert.equal(
+		importedName("/home/kari/.claude/projects/tea/abc.jsonl", "/home/kari"),
+		importedName("/home/ola/.claude/projects/tea/abc.jsonl", "/home/ola")
+	)
+})
+
+test("long folder names are cut, and still give different files", () => {
+	const session = "4cebeb11-c46e-439c-a729-683256ba6c7b.jsonl"
+	const [one, two] = ["one", "two"].map((end) =>
+		importedName(`/p/${"x".repeat(240)}${end}/${session}`)
+	)
+	assert.notEqual(one, two)
+	// 255 is the limit for a file name, and the write adds ".tmp".
+	assert.ok(`${one}.tmp`.length <= 255)
+	assert.ok(one.endsWith(`--${session}.md`))
+})
 
 test("a second import skips unchanged sessions and picks up changed ones", async (t) => {
 	const tmp = await mkdtemp(path.join(tmpdir(), "munin-import-"))
@@ -113,7 +147,7 @@ test("a second import skips unchanged sessions and picks up changed ones", async
 	assert.deepEqual(await runImport(config), { ...NONE, written: 2 })
 	assert.deepEqual(await runImport(config), { ...NONE, unchanged: 2 })
 
-	const output = path.join(config.importedDir, "edited.jsonl.md")
+	const output = path.join(config.importedDir, await nameOf(edited))
 	const oneChanged = { ...NONE, written: 1, unchanged: 1 }
 	// New size, same modified time.
 	await writeEdited("a longer second fact", "2026-05-14T12:00:00Z")
@@ -137,7 +171,7 @@ test("a run with a failed session saves no ledger, so the next run redoes it", a
 	await writeFile(path.join(source, "blocked.jsonl"), userLine("blocked fact"), "utf8")
 	await writeFile(path.join(source, "fine.jsonl"), userLine("fine fact"), "utf8")
 	// A folder at the output path makes the write fail.
-	const blocker = path.join(config.importedDir, "blocked.jsonl.md")
+	const blocker = path.join(config.importedDir, await nameOf(path.join(source, "blocked.jsonl")))
 	await mkdir(blocker, { recursive: true })
 	const first = await runImport(config)
 	assert.deepEqual(first, { ...NONE, written: 1, failed: ["blocked.jsonl"] })
@@ -193,17 +227,18 @@ const PRIVATE = userLine("<private>all of it</private>")
 test("a session without text left keeps its file, reported until the file is gone", async (t) => {
 	const { config, a, text } = await makeImport(t)
 	await writeFile(a, userLine("a fact"), "utf8")
-	await writeFile(a.replace("session", "my-session"), userLine("another fact"), "utf8")
+	await writeFile(path.join(path.dirname(a), "my-session.jsonl"), userLine("another fact"), "utf8")
 	await runImport(config)
+	const name = await nameOf(a)
 
 	const titleOnly = line({ type: "custom-title", customTitle: "x" })
 	for (const content of [PRIVATE, PRIVATE, titleOnly, "", "null", '{"type":"user","mess\0']) {
 		await writeFile(a, content, "utf8")
 		const stats = await runImport(config)
-		assert.deepEqual(stats, { ...NONE, skipped: 1, unchanged: 1, kept: ["session.jsonl.md"] })
-		assert.ok((await text("session.jsonl.md")).includes("a fact"))
+		assert.deepEqual(stats, { ...NONE, skipped: 1, unchanged: 1, kept: [name] })
+		assert.ok((await text(name)).includes("a fact"))
 	}
-	await rm(path.join(config.importedDir, "session.jsonl.md"))
+	await rm(path.join(config.importedDir, name))
 	assert.deepEqual((await runImport(config)).kept, [])
 })
 
@@ -213,22 +248,83 @@ test("the file of a private session is reported after a move, without a ledger t
 	await mkdir(tea)
 	await writeFile(path.join(tea, "session.jsonl"), userLine("a fact"), "utf8")
 	await runImport(config)
+	const name = await nameOf(path.join(tea, "session.jsonl"))
 	await rename(tea, coffee)
 	await writeFile(path.join(coffee, "session.jsonl"), PRIVATE, "utf8")
-	assert.deepEqual((await runImport(config)).kept, ["tea--session.jsonl.md"])
+	assert.deepEqual((await runImport(config)).kept, [name])
 	await rm(path.join(config.importedDir, ".sentinel.json"))
-	assert.deepEqual((await runImport(config)).kept, ["tea--session.jsonl.md"])
+	assert.deepEqual((await runImport(config)).kept, [name])
 })
 
-test("a file written in the same run is not reported for a private namesake", async (t) => {
+test("the file of a session with text is not reported for a private namesake", async (t) => {
 	const { config, a, b, text } = await makeImport(t)
 	await writeFile(a, userLine("fact from a"), "utf8")
 	await writeFile(b, userLine("fact from b"), "utf8")
 	await runImport(config)
 	await writeFile(a, PRIVATE, "utf8")
+	// Unchanged first, then written again.
+	assert.deepEqual((await runImport(config)).kept, [await nameOf(a)])
 	await writeFile(b, userLine("a newer fact from b"), "utf8")
-	assert.deepEqual((await runImport(config)).kept, ["session.jsonl.md"])
-	assert.ok((await text("src1--session.jsonl.md")).includes("a newer fact from b"))
+	assert.deepEqual((await runImport(config)).kept, [await nameOf(a)])
+	assert.ok((await text(await nameOf(b))).includes("a newer fact from b"))
+})
+
+test("a new source order keeps each session in its own file, also when one fails", async (t) => {
+	const { config, a, b, text } = await makeImport(t)
+	await writeFile(a, userLine("fact from a"), "utf8")
+	await writeFile(b, userLine("fact from b"), "utf8")
+	await runImport(config)
+	const files = await readdir(config.importedDir)
+
+	config.importSources.reverse()
+	await writeFile(a, userLine("a newer fact from a"), "utf8")
+	await writeFile(b, userLine("a newer fact from b"), "utf8")
+	// A folder in the way of the temporary file makes one session fail.
+	const blocker = path.join(config.importedDir, `${await nameOf(b)}.tmp`)
+	await mkdir(blocker)
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1, failed: ["session.jsonl"] })
+	assert.ok((await text(await nameOf(a))).includes("a newer fact from a"))
+	assert.ok((await text(await nameOf(b))).includes("fact from b"))
+
+	await rm(blocker, { recursive: true })
+	assert.deepEqual(await runImport(config), { ...NONE, written: 2 })
+	assert.ok((await text(await nameOf(b))).includes("a newer fact from b"))
+	assert.deepEqual(await readdir(config.importedDir), files)
+})
+
+test("a session found through two overlapping sources gets one file", async (t) => {
+	const { config, a } = await makeImport(t)
+	await writeFile(a, userLine("a fact"), "utf8")
+	config.importSources = [{ path: path.dirname(path.dirname(a)) }, { path: path.dirname(a) }]
+	await runImport(config)
+	const outputs = (await readdir(config.importedDir)).filter((name) => name.endsWith(".md"))
+	assert.deepEqual(outputs, [await nameOf(a)])
+})
+
+// Up to 0.8.2, names came from the place in importSources.
+test("an old file is reported once its session has a file with the new name", async (t) => {
+	const { config, a, text } = await makeImport(t)
+	await writeFile(a, userLine("a fact and a secret"), "utf8")
+	await runImport(config)
+	const old = path.join(config.importedDir, "src1--session.jsonl.md")
+	await rename(path.join(config.importedDir, await nameOf(a)), old)
+	// The old file is the only copy, so there is nothing to clean up yet.
+	assert.deepEqual(await runImport(config), { ...NONE, unchanged: 1 })
+
+	await writeFile(a, userLine("a fact <private>and a secret</private>"), "utf8")
+	const replaced = ["src1--session.jsonl.md"]
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1, replaced })
+	assert.ok(!(await text(await nameOf(a))).includes("secret"))
+	assert.deepEqual(await runImport(config), { ...NONE, unchanged: 1, replaced })
+
+	await writeFile(a, PRIVATE, "utf8")
+	const both = await runImport(config)
+	assert.deepEqual(both.kept.sort(), [await nameOf(a), ...replaced].sort())
+	assert.deepEqual(both.replaced, [])
+
+	await writeFile(a, userLine("a fact again"), "utf8")
+	await rm(old)
+	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
 })
 
 test("a private session put back exactly as it was is imported again", async (t) => {
@@ -242,10 +338,10 @@ test("a private session put back exactly as it was is imported again", async (t)
 	await runImport(config)
 	await writeFile(a, PRIVATE, "utf8")
 	await runImport(config)
-	await rm(path.join(config.importedDir, "session.jsonl.md"))
+	await rm(path.join(config.importedDir, await nameOf(a)))
 	await writePublic()
 	assert.equal((await runImport(config)).written, 1)
-	assert.ok((await text("session.jsonl.md")).includes("a fact"))
+	assert.ok((await text(await nameOf(a))).includes("a fact"))
 })
 
 test("proactive-recall-injected blocks are stripped so recall can't feed on itself", () => {
