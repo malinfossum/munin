@@ -18,7 +18,7 @@ The text lands in `imported/` in your data folder (`data/imported/` in a checkou
 
 An imported file's name has two parts: 8 characters that stand for the transcript's folder, and the transcript's own file name. The same transcript always gets the same name, also when you reorder `importSources`. The folder's name is left out, because it can hold your username.
 
-The 8 characters are made with a random key in `imported/.key`, so nobody can use them to test a guess about your folders. Keep that file: without it, the next import makes a new key, and sessions get new names.
+The 8 characters are made with a random key in `imported/.key`, so nobody can use them to test a guess about your folders. Keep that file: if you delete it, the next import makes a new key, and sessions get new names.
 
 ## Removing imported text
 
@@ -31,17 +31,18 @@ Then run `munin index`. Until then, the old text stays searchable.
 
 The warning comes back on every import until the file is gone. A transcript that is empty, or damaged so that no message can be read, gives the same warning. Check the file before you delete it. The warning goes by the transcript's file name. Claude Code names transcripts by session ID, so a match is a copy of the same session. If you name transcripts yourself, it can also be another session, and a file you delete by mistake is not written again until its transcript changes.
 
-Three cases give no warning:
+Four cases give no warning:
 
 - **The transcript no longer exists:** its imported file stays.
 - **You have removed its folder from `importSources`:** the transcript is no longer read, so its imported file stays.
 - **You have renamed the transcript:** its old file keeps the old name and stays.
+- **You moved the transcript, or changed `importSources`, with Munin 0.8.2 or older:** a session can have two old files, and the older one can hold text you have since marked private. There is no warning until the session is written again. To find them all, delete `.sentinel.json` in `imported/` and run `munin import`: every session gets a file with the new name, and the old ones are named.
 
 ### Old files with another name
 
 Munin 0.8.2 and older named imported files in another way, and a transcript you move to another folder also gets a new name. The old file stays until you delete it, and it can hold text you have since marked private.
 
-When a session has a file with the new name, `munin import` names the old one in a warning. Check it, delete it from `imported/`, and run `munin index`. Until then, the session can show up twice in search. The warning names the old file, so the one to keep is the other file with the same session ID. A session that has not changed keeps its old file as the only copy, so there is no warning for it yet.
+When a session has a file with the new name, `munin import` names the old one in a warning. Check it, delete it from `imported/`, and run `munin index`. Until then, the session can show up twice in search. The warning names the old file, so the one to keep is the other file with the same session ID. A session that has not changed since the upgrade has no file with the new name, so there is no warning for it yet.
 
 This warning also goes by the transcript's file name. If you name transcripts yourself, the old file can be the only copy of another session: one with the same file name, or one whose name ends the same way after two dashes, such as `tea--notes` and `notes`. Check whose text it holds before you delete it.
 

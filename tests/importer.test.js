@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { importedName, runImport, transcriptToMarkdown } from "../src/importer.js"
+import { importedName, readOrMakeKey, runImport, transcriptToMarkdown } from "../src/importer.js"
 
 const line = (obj) => JSON.stringify(obj)
 const userLine = (text, extra = {}) =>
@@ -123,7 +123,7 @@ test("an imported file's name comes from its transcript's path and the key", () 
 	)
 })
 
-test("the key is made once, and a damaged one is replaced", async (t) => {
+test("the key is made once, and a damaged one stops the import", async (t) => {
 	const { config, a } = await makeImport(t)
 	const readKey = () => readFile(path.join(config.importedDir, ".key"), "utf8")
 	await rm(config.importedDir, { recursive: true })
@@ -135,13 +135,26 @@ test("the key is made once, and a damaged one is replaced", async (t) => {
 	assert.deepEqual(await runImport(config), { ...NONE, written: 1 })
 	assert.equal(await readKey(), key)
 
-	for (const damaged of ["", key.slice(1)]) {
-		await saveKey(config.importedDir, damaged)
-		await runImport(config)
-		const repaired = await readKey()
-		assert.match(repaired, /^[0-9a-f]{64}$/)
-		assert.notEqual(repaired, key)
+	// An editor can add a line break.
+	await saveKey(config.importedDir, `${key}\n`)
+	assert.deepEqual(await runImport(config), { ...NONE, unchanged: 1 })
+	// A new key would give every session a second file, so that is up to the user.
+	await saveKey(config.importedDir, key.slice(1))
+	await assert.rejects(runImport(config), /\.key is damaged/)
+	assert.equal(await readKey(), key.slice(1))
+})
+
+test("two first imports at once share one key", async (t) => {
+	const { config, a } = await makeImport(t)
+	await rm(config.importedDir, { recursive: true })
+	await writeFile(a, userLine("a fact"), "utf8")
+	const makeNames = async () => {
+		const key = await readOrMakeKey(path.join(config.importedDir, ".key"))
+		return importedName(a, key)
 	}
+	await mkdir(config.importedDir)
+	const names = await Promise.all(Array.from({ length: 8 }, makeNames))
+	assert.equal(new Set(names).size, 1)
 })
 
 test("a second import skips unchanged sessions and picks up changed ones", async (t) => {

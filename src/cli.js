@@ -177,6 +177,8 @@ async function runStatus() {
 // The session's own name, after the last separator, stays whole, so the file can be found.
 function hideFolderPart(name, separator) {
 	const hidden = hideHome(name)
+	// A new name has no folder in it, and the username can look like its first part.
+	if (/^[0-9a-f]{8}--/.test(name)) return hidden
 	const end = Math.max(0, hidden.lastIndexOf(separator))
 	return hideUserName(hidden.slice(0, end)) + hidden.slice(end)
 }

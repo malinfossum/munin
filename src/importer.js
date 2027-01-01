@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto"
 import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { setTimeout } from "node:timers/promises"
 import { scrubSecrets, stripPrivate } from "./scrub.js"
 
 const SENTINEL = ".sentinel.json"
@@ -178,17 +179,24 @@ async function findTranscripts(dir) {
 }
 
 // Kept apart from the ledger, which can be deleted to import everything again.
-// A new key gives every session a new name.
-async function readOrMakeKey(keyPath) {
-	const saved = await readFile(keyPath, "utf8").catch((error) => {
-		if (error.code === "ENOENT") return ""
-		throw error
-	})
-	if (/^[0-9a-f]{64}$/.test(saved)) return saved
-	const key = randomBytes(32).toString("hex")
-	await writeFile(`${keyPath}.tmp`, key, "utf8")
-	await rename(`${keyPath}.tmp`, keyPath)
-	return key
+// A new key gives every session a new name, so a damaged one is never replaced.
+export async function readOrMakeKey(keyPath) {
+	for (let tries = 0; tries < 20; tries++) {
+		try {
+			const key = randomBytes(32).toString("hex")
+			await writeFile(keyPath, key, { flag: "wx" })
+			return key
+		} catch (error) {
+			if (error.code !== "EEXIST") throw error
+		}
+		const saved = (await readFile(keyPath, "utf8")).trim()
+		if (/^[0-9a-f]{64}$/.test(saved)) return saved
+		// Another import can be writing it right now.
+		await setTimeout(25)
+	}
+	throw new Error(
+		`${keyPath} is damaged. Restore it, or delete it to get a new one. Sessions then get new names.`
+	)
 }
 
 async function readSentinel(sentinelPath) {
