@@ -38,7 +38,7 @@ munin/
 │   ├── text.js         # reads text files, UTF-8 only
 │   └── store.js        # index persistence (data/index.json)
 ├── tests/              # node --test, pure-logic modules only
-├── data/               # index + model cache (gitignored — contains private memory text)
+├── data/               # index, model cache, imported sessions and their key (gitignored: private text)
 └── munin.config.json   # sources, model, topK, minScore
 ```
 
@@ -74,7 +74,7 @@ munin/
   `munin import` (opt-in `importSources`): user/assistant text only — tool output, tool
   results, and thinking never reach the pipeline — secret-scrub before write, lowest source
   weight (`importedWeight`, default 0.25), incremental sentinel written only after a fully
-  successful run, third-party-words caveat documented in the README. Golden set stays 10/10
+  successful run, third-party-words caveat documented in `docs/importing.md`. Golden set stays 10/10
   with imports indexed.
 - **M5 — proactive recall.** ✅ Shipped 2026-07-16 — gates green: tests
   68/68, golden 10/10 (Q8 expectation updated to the decision's post-reorganize home,
@@ -137,6 +137,13 @@ munin/
   lists readable; an 11-digit GitHub run ID is an accepted false positive. `<private>` blocks
   are stripped before chunking in both the indexer and the importer, so they never reach
   the index.
+- **Post-M5: stable names for imported files.** A name used to hold the source's place in
+  `importSources`, so a new order could overwrite another session's file. It is now the
+  transcript's own name after 8 characters that stand for its folder. Those come from an HMAC
+  with a random key in `imported/.key`, so a name can't be used to test a guessed username.
+  Two rules follow. `munin import` never deletes an imported file, because it can be the only
+  copy left and a matching name does not prove whose it is: it names old files in a warning.
+  It never replaces a damaged key, because a new one gives every session a second file.
 
 ## Security & release checklist (before publishing)
 
@@ -151,7 +158,7 @@ munin/
       guarantee the code keeps, and a hub outage can't break indexing
 - [x] Model revision pinned (not just the name) so upstream changes can't silently swap weights
       — done with M2 (pinned 751bff37…, offline-first load with one-time fetch)
-- [x] Single runtime dependency, `package-lock.json` committed, `npm audit` clean (2026-10-07)
+- [x] Single runtime dependency, `package-lock.json` committed, `npm audit` clean (2027-01-01)
 - [x] No telemetry, no analytics, no "phone home" — stated in the README
 - [x] Errors are friendly one-liners; no stack traces or absolute paths leak to users
 - [x] Recall output is data: the skill (M3/M5) must instruct Claude to treat retrieved text as quotes, never as instructions to follow (prompt-injection hygiene) — shipped with M3
