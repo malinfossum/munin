@@ -8,6 +8,8 @@ import {
 	realpath,
 	rename,
 	rm,
+	stat,
+	symlink,
 	utimes,
 	writeFile,
 } from "node:fs/promises"
@@ -156,7 +158,10 @@ test("a first import that is cut off while it saves the key does not block the n
 		throw Object.assign(new Error("no space left"), { code: "ENOSPC" })
 	})
 	syncBuiltinESMExports()
-	t.after(() => syncBuiltinESMExports())
+	t.after(() => {
+		t.mock.restoreAll()
+		syncBuiltinESMExports()
+	})
 	await assert.rejects(runImport(config), { code: "ENOSPC" })
 	full.mock.restore()
 	syncBuiltinESMExports()
@@ -181,6 +186,26 @@ test("the key is also saved on a drive without links", async (t) => {
 	const key = await readOrMakeKey(keyPath)
 	assert.match(key, /^[0-9a-f]{64}$/)
 	assert.equal(await readOrMakeKey(keyPath), key)
+	const left = (await readdir(config.importedDir)).filter((name) => name.startsWith("new.key"))
+	assert.deepEqual(left, ["new.key"])
+})
+
+test("a key that links to a missing file stops the import with a clear message", async (t) => {
+	const { config, a } = await makeImport(t)
+	const keyPath = path.join(config.importedDir, ".key")
+	await writeFile(a, userLine("a fact"), "utf8")
+	await rm(keyPath, { force: true })
+	// A junction needs no admin rights on Windows. Elsewhere the type is ignored.
+	await symlink(path.join(config.importedDir, "gone"), keyPath, "junction")
+	await assert.rejects(runImport(config), /\.key links to a file that is gone/)
+})
+
+const noModes = process.platform === "win32" && "Windows has no file modes"
+test("only the owner can read the key", { skip: noModes }, async (t) => {
+	const { config } = await makeImport(t)
+	const keyPath = path.join(config.importedDir, "new.key")
+	await readOrMakeKey(keyPath)
+	assert.equal((await stat(keyPath)).mode & 0o777, 0o600)
 })
 
 test("two first imports at once share one key", async (t) => {

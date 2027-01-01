@@ -1,7 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto"
-import { constants } from "node:fs"
 import {
-	copyFile,
 	link,
 	mkdir,
 	readdir,
@@ -197,7 +195,10 @@ export async function readOrMakeKey(keyPath) {
 	// Saved in full under another name first, so a run that is cut off leaves no damaged key.
 	const tempPath = `${keyPath}.${randomBytes(4).toString("hex")}.tmp`
 	try {
-		await writeFile(tempPath, randomBytes(32).toString("hex"), { flush: true })
+		await writeFile(tempPath, randomBytes(32).toString("hex"), {
+			mode: 0o600,
+			flush: true,
+		})
 		await publish(tempPath, keyPath)
 	} catch (error) {
 		// Another import was faster, so its key counts.
@@ -205,17 +206,22 @@ export async function readOrMakeKey(keyPath) {
 	} finally {
 		await rm(tempPath, { force: true }).catch(() => {})
 	}
-	return readKey(keyPath)
+	const key = await readKey(keyPath)
+	if (key) return key
+	throw new Error(
+		`${keyPath} links to a file that is gone. Restore that file, or delete the link to get a new key. Sessions then get new names.`
+	)
 }
 
-// Unlike rename, neither of these replaces a file that is already there.
+// A link never replaces the key of another import that runs at the same time.
 async function publish(tempPath, filePath) {
 	try {
 		await link(tempPath, filePath)
 	} catch (error) {
 		if (error.code === "EEXIST") throw error
-		// Some drives, such as exFAT, have no links.
-		await copyFile(tempPath, filePath, constants.COPYFILE_EXCL)
+		// Some drives, such as exFAT, have no links. A rename can replace another
+		// import's key there, but the key is never half written.
+		await rename(tempPath, filePath)
 	}
 }
 
